@@ -5,6 +5,15 @@ not when a date has passed. **No implementation until this plan is approved.**
 
 ## Phase 0 — Foundations
 
+**Status: COMPLETE (2026-12-21).** Gate verified end-to-end against the running dev stack: branch
+admin login → sees only their branch (`GET /admin/branches`), cross-branch detail → 403, audit log
+shows their login events (super-admin view), receptionist → 403 on audit log. 28/28 API integration
+tests green (auth, RBAC, audit, admin) incl. DB-level append-only (non-superuser test role) and
+refresh-token reuse detection. CI pipeline in `.github/workflows/ci.yml` (typecheck → lint → tests
+against postgres:16 service → build). Known deferrals: MinIO unavailable in the local Docker
+registry (S3 config ready for Phase 1), SMS gateway TBD (Phase 1), refresh auto-rotation on the web
+client (re-login for now).
+
 Monorepo (`apps/web` Next.js, `apps/api` NestJS, `packages/shared` types) · Docker Compose dev env
 (api, web, postgres, minio) · CI (lint+typecheck+tests → build) · staff auth (Argon2id, JWT+refresh,
 TOTP for admins) · RBAC + branch-scoping scaffold · audit-log core (INSERT-only DB role) · i18n
