@@ -15,8 +15,37 @@ services:
       timeout: 3s
       retries: 10
 
-  # MinIO (S3 dev object store) is added in Phase 1 when chat/file storage lands.
-  # Not pulled in this environment's registry; S3_* env vars stay configured-but-unused in Phase 0.
+  # MinIO (S3 dev object store) is added when chat/file storage lands (Phase 3).
+  # Not pulled in this environment's registry; S3_* env vars stay configured-but-unused.
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    ports:
+      - '3001:3001'
+    env_file:
+      - .env
+    environment:
+      # In-compose network: reach postgres by service name, not localhost.
+      DATABASE_URL: postgresql://cms_app:cms_app@postgres:5432/cms?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        # Baked in at build time: where the *browser* reaches the API.
+        NEXT_PUBLIC_API_URL: http://localhost:3001/api/v1
+    ports:
+      - '3000:3000'
+    depends_on:
+      - api
+    restart: unless-stopped
 
 volumes:
   pgdata:

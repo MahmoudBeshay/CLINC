@@ -1,6 +1,7 @@
 import { Test } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { AppModule } from '../../src/app.module';
+import { envSchema } from '../../src/config/env';
 import request from 'supertest';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
@@ -15,6 +16,12 @@ export async function createTestApp(): Promise<{ app: INestApplication; prisma: 
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })
   );
+  // Mirror main.ts: the browser portal is cross-origin.
+  const webUrl = envSchema.parse(process.env).WEB_URL;
+  app.enableCors({
+    origin: (origin: string | undefined, cb: (e: Error | null, o?: string | boolean) => void) =>
+      cb(null, origin === webUrl),
+  });
   await app.init();
   const prisma = app.get(PrismaService);
   return { app, prisma };
