@@ -20,6 +20,9 @@ export default defineConfig({
   ],
   test: {
     environment: 'node',
+    // Suites share the single cms_test DB: run files serially to avoid
+    // cross-suite interference and worker memory pressure (native argon2).
+    fileParallelism: false,
     include: ['test/**/*.test.ts', 'src/**/*.test.ts'],
     globalSetup: ['test/global-setup.ts'],
     env: {

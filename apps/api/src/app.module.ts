@@ -6,6 +6,8 @@ import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
 import { RbacModule } from './rbac/rbac.module';
 import { BranchesModule } from './branches/branches.module';
+import { StaffModule } from './staff/staff.module';
+import { DoctorsModule } from './doctors/doctors.module';
 
 @Module({
   imports: [
@@ -18,6 +20,8 @@ import { BranchesModule } from './branches/branches.module';
     AuthModule,
     RbacModule,
     BranchesModule,
+    StaffModule,
+    DoctorsModule,
   ],
 })
 export class AppModule {}
