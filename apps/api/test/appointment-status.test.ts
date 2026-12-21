@@ -29,7 +29,7 @@ describe('appointment status transitions', () => {
     tokens[id] = res.body.accessToken;
   };
 
-  const mkAppt = async (patientUserId: string, slotStart: Date, status = AppointmentStatus.SCHEDULED) => {
+  const mkAppt = async (patientUserId: string, slotStart: Date, status: AppointmentStatus = AppointmentStatus.SCHEDULED) => {
     const patientId = `st-pat-${patientUserId}`;
     if (!(await prisma.patient.findUnique({ where: { id: patientId } }))) {
       await prisma.patient.create({

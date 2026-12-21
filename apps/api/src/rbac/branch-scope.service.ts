@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { StaffRole } from '@prisma/client';
 
 export interface StaffPrincipal {
+  type: 'staff';
   userId: string;
   role: StaffRole;
   /** Empty = super admin (unrestricted). Non-empty = exactly these branches. */

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Query, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { IsOptional, IsString, Matches } from 'class-validator';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { PatientJwtGuard } from './patient-jwt.guard';
@@ -62,8 +62,9 @@ export class PatientMeController {
   async myAppointments(
     @Query('from') from?: string,
     @Query('to') to?: string,
-    @Req() req: { user: { type: 'patient'; userId: string } },
+    @Req() req?: { user: { type: 'patient'; userId: string } },
   ) {
+    if (!req?.user) throw new UnauthorizedException({ error: { code: 'unauthorized', message: 'Missing principal' } });
     return { data: (await this.appointments.patientList(req.user.userId, from, to)).data };
   }
 }

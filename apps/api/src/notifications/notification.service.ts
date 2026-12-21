@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { SMS_SENDER, SmsSender } from './sms.sender';
 
@@ -15,7 +16,7 @@ export class NotificationService {
     @Inject(SMS_SENDER) private readonly sms: SmsSender,
   ) {}
 
-  async notify(userId: string, type: string, payload: Record<string, unknown>): Promise<void> {
+  async notify(userId: string, type: string, payload: Prisma.InputJsonValue = {}): Promise<void> {
     await this.prisma.notification.create({
       data: { userId, channel: 'in_app', type, payload, status: 'sent' },
     });
@@ -56,10 +57,10 @@ export class NotificationService {
     }
   }
 
-  private smsText(type: string, payload: Record<string, unknown>): string {
+  private smsText(type: string, payload: Prisma.InputJsonValue): string {
     // Templating stays minimal until the real gateway is chosen; no PHI beyond
     // the appointment slot is needed for booking/reminder/cancel messages.
-    const slot = payload['slotStart'] ? ` on ${String(payload['slotStart'])}` : '';
+    const slot = (payload as Record<string, unknown>)['slotStart'] ? ` on ${String((payload as Record<string, unknown>)['slotStart'])}` : '';
     switch (type) {
       case 'booking_confirm':
         return `Your appointment is confirmed${slot}.`;
