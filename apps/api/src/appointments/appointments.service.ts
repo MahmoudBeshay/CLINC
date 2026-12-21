@@ -111,6 +111,14 @@ export class AppointmentsService {
         appointmentId: appt.id,
         slotStart: appt.slotStart.toISOString(),
       });
+      // 24h reminder (F10): enqueued now, claimed by the job runner when due.
+      await this.prisma.job.create({
+        data: {
+          type: 'appointment_reminder',
+          payload: { appointmentId: appt.id },
+          runAfter: new Date(appt.slotStart.getTime() - 24 * 3600_000),
+        },
+      });
     }
 
     if (isStaff) {
@@ -185,6 +193,17 @@ export class AppointmentsService {
         cancelBy: to === AppointmentStatus.CANCELLED ? principal.userId : undefined,
       },
     });
+
+    if (to === AppointmentStatus.CANCELLED) {
+      // A cancelled appointment must not be reminded: drop the queued job.
+      await this.prisma.job.deleteMany({
+        where: {
+          type: 'appointment_reminder',
+          status: 'QUEUED',
+          payload: { path: ['appointmentId'], equals: updated.id },
+        },
+      });
+    }
 
     if (updated.patientId) {
       const patient = await this.prisma.patient.findUnique({
