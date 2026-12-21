@@ -181,7 +181,7 @@ enum OtpPurpose {
 model OtpCode {
   id         String     @id @default(uuid())
   phone      String
-  codeHash   String     @unique
+  codeHash   String
   purpose    OtpPurpose @default(login)
   expiresAt  DateTime
   attempts   Int        @default(0)

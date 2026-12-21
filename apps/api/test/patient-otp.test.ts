@@ -160,3 +160,35 @@ describe('patient OTP auth', () => {
     expect(rows[rows.length - 1].after).toMatchObject({ phone: OTP_PHONE });
   });
 });
+
+describe('OTP request supersession (fixed dev codes)', () => {
+  // DEV_OTP makes the code a constant, so a second request for the same phone
+  // would create a second row with the SAME sha256 -> unique codeHash collision
+  // (P2002 -> 500). Real-world equivalent: requesting a new code while the old
+  // one is still unconsumed must invalidate the old row, not crash.
+  let app: import('@nestjs/common').INestApplication;
+  let prisma: import('../src/prisma/prisma.service').PrismaService;
+  const req = (s: import('@nestjs/common').INestApplication) =>
+    Request(s.getHttpServer());
+
+  beforeAll(async () => {
+    process.env.DEV_OTP = '123456';
+    ({ app, prisma } = await createTestApp());
+  });
+  afterAll(async () => {
+    delete process.env.DEV_OTP;
+    await prisma.otpCode.deleteMany({ where: { phone: '+201500000001' } });
+    await app.close();
+  });
+
+  it('a second request supersedes the previous unconsumed code', async () => {
+    const phone = '+201500000001';
+    const first = await req(app).post('/api/v1/auth/patient/otp/request').send({ phone });
+    expect(first.status).toBe(200);
+    const second = await req(app).post('/api/v1/auth/patient/otp/request').send({ phone });
+    expect(second.status).toBe(200);
+    // verify works against the latest row
+    const login = await req(app).post('/api/v1/auth/patient/otp/verify').send({ phone, code: '123456' });
+    expect(login.status).toBe(201);
+  });
+});
