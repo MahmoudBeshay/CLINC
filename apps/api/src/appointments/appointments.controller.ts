@@ -1,9 +1,19 @@
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { IsIn, IsOptional, IsString } from 'class-validator';
 import { PortalJwtGuard } from '../auth/portal.guard';
 import { StaffPrincipal } from '../rbac/branch-scope.service';
 import { AvailabilityService } from './availability.service';
 import { AppointmentsService } from './appointments.service';
 import { BookAppointmentDto } from './appointments.dto';
+
+export class ChangeStatusDto {
+  @IsIn(['SCHEDULED', 'CHECKED_IN', 'COMPLETED', 'CANCELLED', 'NO_SHOW'])
+  status!: string;
+
+  @IsOptional()
+  @IsString()
+  cancelReason?: string;
+}
 
 type AnyPrincipal = StaffPrincipal | { type: 'patient'; userId: string };
 
@@ -21,6 +31,15 @@ export class AppointmentsController {
   @Post('appointments')
   async book(@Body() dto: BookAppointmentDto, @Req() req: { user: AnyPrincipal }) {
     return { data: await this.appointments.book(req.user, dto) };
+  }
+
+  @Patch('appointments/:id/status')
+  async changeStatus(
+    @Param('id') id: string,
+    @Body() dto: ChangeStatusDto,
+    @Req() req: { user: AnyPrincipal },
+  ) {
+    return { data: await this.appointments.changeStatus(req.user, id, dto) };
   }
 
   @Get('doctors/:doctorUserId/availability')

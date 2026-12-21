@@ -3,6 +3,7 @@ import { AuditModule } from '../audit/audit.module';
 import { RbacModule } from '../rbac/rbac.module';
 import { PatientMeController, PatientOtpController } from './patient-otp.controller';
 import { PatientOtpService } from './patient-otp.service';
+import { PatientSelfScope } from './patient-self-scope';
 import { PatientsController } from './patients.controller';
 import { PatientsService } from './patients.service';
 
@@ -15,7 +16,7 @@ import { PatientsService } from './patients.service';
 @Module({
   imports: [RbacModule, AuditModule],
   controllers: [PatientOtpController, PatientMeController, PatientsController],
-  providers: [PatientOtpService, PatientsService],
-  exports: [PatientOtpService, PatientsService],
+  providers: [PatientOtpService, PatientsService, PatientSelfScope],
+  exports: [PatientOtpService, PatientsService, PatientSelfScope],
 })
 export class PatientsModule {}
