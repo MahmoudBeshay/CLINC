@@ -24,7 +24,8 @@ const prismaCli = findPrismaCli(apiDir);
  * Prepares the test database (cms_test) before the suite:
  * 1. db-setup reset — fresh cms_test + non-superuser app role cms_test_app
  * 2. `prisma db push` — apply schema (as superuser; DDL only)
- * 3. db-setup grants — DML on operational tables, INSERT/SELECT-only on audit_log
+ * 3. db-setup extra-ddl — DDL Prisma can't express (slot-claim partial index)
+ * 4. db-setup grants — DML on operational tables, INSERT/SELECT-only on audit_log
  *    so tests exercise the real DB-level append-only guarantee
  */
 export async function setup(): Promise<void> {
@@ -45,6 +46,7 @@ export async function setup(): Promise<void> {
       timeout: 120_000,
     }
   );
+  await pExecFile(process.execPath, [setupScript, 'extra-ddl'], { env, timeout: 60_000 });
   await pExecFile(process.execPath, [setupScript, 'grants'], { env, timeout: 60_000 });
 }
 
