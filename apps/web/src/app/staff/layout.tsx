@@ -6,7 +6,9 @@ export default function StaffLayout({ children }: { children: React.ReactNode })
   return (
     <div style={{ minHeight: '100vh', padding: 24 }}>
       <header style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 24 }}>
-        <h1 style={{ fontSize: 18, margin: 0 }}>{t('appTitle')} — {t('staffPortal')}</h1>
+        <h1 style={{ fontSize: 18, margin: 0 }}>
+          {t('appTitle')} — {t('staffPortal')}
+        </h1>
         <nav style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
           <Link href="/patient" style={{ color: 'inherit' }}>
             {t('patientPortal')}

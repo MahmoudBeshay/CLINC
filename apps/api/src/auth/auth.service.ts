@@ -1,8 +1,4 @@
-import {
-  HttpException,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { HttpException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'node:crypto';
@@ -30,10 +26,15 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
-    private readonly audit: AuditService,
+    private readonly audit: AuditService
   ) {}
 
-  async login(phone: string, password: string, totpCode?: string, ip?: string): Promise<LoginResult> {
+  async login(
+    phone: string,
+    password: string,
+    totpCode?: string,
+    ip?: string
+  ): Promise<LoginResult> {
     if (this.loginLimiter.isBlocked(phone)) {
       await this.audit.append({
         action: 'auth.login.rate_limited',
@@ -45,7 +46,12 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({ where: { phone } });
     // Same error for unknown phone and wrong password: no user enumeration.
-    if (!user || user.active === false || !user.passwordHash || !(await argon2Verify(user.passwordHash, password))) {
+    if (
+      !user ||
+      user.active === false ||
+      !user.passwordHash ||
+      !(await argon2Verify(user.passwordHash, password))
+    ) {
       this.loginLimiter.recordFailure(phone);
       await this.audit.append({
         action: 'auth.login.failed',
@@ -62,16 +68,21 @@ export class AuthService {
       }
       if (!user.totpSecret || authenticator.checkDelta(totpCode, user.totpSecret) === null) {
         this.loginLimiter.recordFailure(phone);
-        await this.audit.append({ action: 'auth.login.totp_failed', actorId: user.id, entityType: 'user', ip });
+        await this.audit.append({
+          action: 'auth.login.totp_failed',
+          actorId: user.id,
+          entityType: 'user',
+          ip,
+        });
         throw this.unauthorized();
       }
     }
 
     this.loginLimiter.reset(phone);
 
-    const branchIds = (await this.prisma.staffAssignment.findMany({ where: { userId: user.id } })).map(
-      (a) => a.branchId,
-    );
+    const branchIds = (
+      await this.prisma.staffAssignment.findMany({ where: { userId: user.id } })
+    ).map((a) => a.branchId);
     const accessToken = await this.signAccessToken(user.id, user.role as string, branchIds);
     const refreshToken = await this.issueRefreshToken(user.id);
 
@@ -96,7 +107,9 @@ export class AuthService {
    * Presenting an already-replaced/revoked token = theft signal: revoke the family.
    */
   async refresh(refreshToken: string, ip?: string): Promise<LoginResult> {
-    const stored = await this.prisma.refreshToken.findUnique({ where: { tokenHash: sha256(refreshToken) } });
+    const stored = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash: sha256(refreshToken) },
+    });
     if (!stored) throw this.unauthorized();
 
     if (stored.revokedAt) {
@@ -118,9 +131,9 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { id: stored.userId } });
     if (!user || !user.active) throw this.unauthorized();
 
-    const branchIds = (await this.prisma.staffAssignment.findMany({ where: { userId: user.id } })).map(
-      (a) => a.branchId,
-    );
+    const branchIds = (
+      await this.prisma.staffAssignment.findMany({ where: { userId: user.id } })
+    ).map((a) => a.branchId);
 
     const newToken = this.randomToken();
     const days = this.config.get<number>('JWT_REFRESH_TTL_DAYS') ?? 7;
@@ -172,7 +185,11 @@ export class AuthService {
 
   // ---------- internals ----------
 
-  private async signAccessToken(userId: string, role: string, branchIds: string[]): Promise<string> {
+  private async signAccessToken(
+    userId: string,
+    role: string,
+    branchIds: string[]
+  ): Promise<string> {
     return this.jwt.signAsync({ sub: userId, type: 'staff', role, branchIds });
   }
 
@@ -195,17 +212,26 @@ export class AuthService {
   }
 
   private unauthorized() {
-    return new UnauthorizedException({ error: { code: ErrorCode.Unauthorized, message: 'Invalid credentials' } });
+    return new UnauthorizedException({
+      error: { code: ErrorCode.Unauthorized, message: 'Invalid credentials' },
+    });
   }
 
   private totpRequired() {
-    return new UnauthorizedException({ error: { code: 'totp_required', message: 'TOTP code required' } });
+    return new UnauthorizedException({
+      error: { code: 'totp_required', message: 'TOTP code required' },
+    });
   }
 
   private rateLimited() {
     return new HttpException(
-      { error: { code: ErrorCode.RateLimited, message: 'Too many attempts. Try again in a minute.' } },
-      429,
+      {
+        error: {
+          code: ErrorCode.RateLimited,
+          message: 'Too many attempts. Try again in a minute.',
+        },
+      },
+      429
     );
   }
 }

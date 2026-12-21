@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 import path from 'node:path';
 
@@ -10,7 +11,7 @@ function findPrismaCli(from: string): string {
   let dir = from;
   for (let i = 0; i < 5; i++) {
     const candidate = path.join(dir, 'node_modules/prisma/build/index.js');
-    if (require('node:fs').existsSync(candidate)) return candidate;
+    if (existsSync(candidate)) return candidate;
     const parent = path.dirname(dir);
     if (parent === dir) break;
     dir = parent;
@@ -32,12 +33,19 @@ export async function setup(): Promise<void> {
     APP_DB_USER: 'cms_app',
   };
 
-  await pExecFile(process.execPath, [prismaCli, 'db', 'push', '--skip-generate', '--force-reset', '--accept-data-loss'], {
-    cwd: apiDir,
+  await pExecFile(
+    process.execPath,
+    [prismaCli, 'db', 'push', '--skip-generate', '--force-reset', '--accept-data-loss'],
+    {
+      cwd: apiDir,
+      env,
+      timeout: 120_000,
+    }
+  );
+  await pExecFile(process.execPath, [path.join(apiDir, 'prisma/lockdown.mjs')], {
     env,
-    timeout: 120_000,
+    timeout: 30_000,
   });
-  await pExecFile(process.execPath, [path.join(apiDir, 'prisma/lockdown.mjs')], { env, timeout: 30_000 });
 }
 
 export async function teardown(): Promise<void> {

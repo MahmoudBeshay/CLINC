@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
+import { beforeAll, afterAll, describe, it, expect } from 'vitest';
 import argon2 from 'argon2';
 import { INestApplication } from '@nestjs/common';
 import { createTestApp, request as Request } from './helpers/test-app';
@@ -43,7 +43,11 @@ describe('staff auth (Phase 0)', () => {
     expect(res.status).toBe(201);
     expect(res.body.accessToken).toBeTypeOf('string');
     expect(res.body.refreshToken).toBeTypeOf('string');
-    expect(res.body.user).toMatchObject({ id: 'test-user', role: 'BRANCH_ADMIN', branchIds: ['test-branch'] });
+    expect(res.body.user).toMatchObject({
+      id: 'test-user',
+      role: 'BRANCH_ADMIN',
+      branchIds: ['test-branch'],
+    });
   });
 
   it('login: wrong password -> 401 unauthorized (same code as unknown phone: no user enumeration)', async () => {
@@ -59,7 +63,14 @@ describe('staff auth (Phase 0)', () => {
   it('login: inactive user is rejected', async () => {
     const hash = await argon2.hash('x'.repeat(12));
     await prisma.user.create({
-      data: { id: 'test-inactive', fullName: 'Inactive', phone: '+201110002222', passwordHash: hash, role: StaffRole.DOCTOR, active: false },
+      data: {
+        id: 'test-inactive',
+        fullName: 'Inactive',
+        phone: '+201110002222',
+        passwordHash: hash,
+        role: StaffRole.DOCTOR,
+        active: false,
+      },
     });
     const res = await login({ phone: '+201110002222', password: 'x'.repeat(12) });
     expect(res.status).toBe(401);
@@ -68,7 +79,13 @@ describe('staff auth (Phase 0)', () => {
   it('login: rate limit -> 6th attempt within a minute is 429', async () => {
     const hash = await argon2.hash('rl'.repeat(6));
     await prisma.user.create({
-      data: { id: 'test-rl', fullName: 'Rate', phone: '+201110003333', passwordHash: hash, role: StaffRole.RECEPTIONIST },
+      data: {
+        id: 'test-rl',
+        fullName: 'Rate',
+        phone: '+201110003333',
+        passwordHash: hash,
+        role: StaffRole.RECEPTIONIST,
+      },
     });
     for (let i = 0; i < 5; i++) {
       const res = await login({ phone: '+201110003333', password: 'wrong' + 'pw' + i });
@@ -85,7 +102,9 @@ describe('staff auth (Phase 0)', () => {
     const noToken = Request(app.getHttpServer()).get('/api/v1/auth/staff/me');
     expect((await noToken).status).toBe(401);
 
-    const ok = Request(app.getHttpServer()).get('/api/v1/auth/staff/me').set('Authorization', `Bearer ${accessToken}`);
+    const ok = Request(app.getHttpServer())
+      .get('/api/v1/auth/staff/me')
+      .set('Authorization', `Bearer ${accessToken}`);
     const res = await ok;
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ id: 'test-user', role: 'BRANCH_ADMIN', type: 'staff' });
@@ -103,22 +122,30 @@ describe('staff auth (Phase 0)', () => {
     expect(res.body.accessToken).toBeTypeOf('string');
 
     // The old token must now be rejected (single-use).
-    const reuse = Request(app.getHttpServer()).post('/api/v1/auth/staff/refresh').send({ refreshToken });
+    const reuse = Request(app.getHttpServer())
+      .post('/api/v1/auth/staff/refresh')
+      .send({ refreshToken });
     expect((await reuse).status).toBe(401);
   });
 
   it('refresh: reuse of a revoked token revokes the whole family (theft detection)', async () => {
     const { refreshToken: t1 } = (await login({ phone: TEST_PHONE, password: TEST_PASSWORD })).body;
     const { refreshToken: t2 } = (
-      await Request(app.getHttpServer()).post('/api/v1/auth/staff/refresh').send({ refreshToken: t1 })
+      await Request(app.getHttpServer())
+        .post('/api/v1/auth/staff/refresh')
+        .send({ refreshToken: t1 })
     ).body;
 
     // Attacker replays t1 (already replaced) -> 401 and the family is revoked...
-    const replay = await Request(app.getHttpServer()).post('/api/v1/auth/staff/refresh').send({ refreshToken: t1 });
+    const replay = await Request(app.getHttpServer())
+      .post('/api/v1/auth/staff/refresh')
+      .send({ refreshToken: t1 });
     expect(replay.status).toBe(401);
 
     // ...so the legitimate latest token t2 is also dead.
-    const legit = await Request(app.getHttpServer()).post('/api/v1/auth/staff/refresh').send({ refreshToken: t2 });
+    const legit = await Request(app.getHttpServer())
+      .post('/api/v1/auth/staff/refresh')
+      .send({ refreshToken: t2 });
     expect(legit.status).toBe(401);
   });
 
@@ -139,7 +166,9 @@ describe('staff auth (Phase 0)', () => {
 
     // Confirm with a code -> TOTP becomes mandatory.
     const { authenticator } = await import('otplib');
-    const confirm = await authed('post', '/api/v1/auth/staff/totp/verify').send({ code: authenticator.generate(secret) });
+    const confirm = await authed('post', '/api/v1/auth/staff/totp/verify').send({
+      code: authenticator.generate(secret),
+    });
     expect(confirm.status).toBe(204);
 
     // Without a code: totp_required
@@ -152,7 +181,11 @@ describe('staff auth (Phase 0)', () => {
     expect(wrong.status).toBe(401);
 
     // Correct code accepted
-    const ok = await login({ phone: TEST_PHONE, password: TEST_PASSWORD, totpCode: authenticator.generate(secret) });
+    const ok = await login({
+      phone: TEST_PHONE,
+      password: TEST_PASSWORD,
+      totpCode: authenticator.generate(secret),
+    });
     expect(ok.status).toBe(201);
   });
 });

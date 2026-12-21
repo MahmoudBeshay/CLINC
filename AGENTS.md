@@ -18,6 +18,7 @@ data only** until a real go-live is planned. Do not assume the project is produc
 claim features, integrations, or infrastructure exist unless you have verified them in the repo.
 
 **Source of truth (read in this order before feature work):**
+
 1. `docs/10-roadmap.md` — current phase + its gate
 2. `docs/01-prd.md` — requirements, non-goals
 3. `docs/adr/README.md` — binding architecture decisions (ADR-0001…0010)
@@ -26,6 +27,7 @@ claim features, integrations, or infrastructure exist unless you have verified t
    `09-devops.md`
 
 **Constraints:**
+
 - No unnecessary enterprise complexity. No microservices. No K8s/Terraform in MVP (ADR-0009).
 - Formal compliance work (pen test, legal assessments, residency hosting) is deferred to go-live;
   responsible security practices are NOT deferred.
@@ -130,6 +132,7 @@ Follow `docs/07-threat-model.md`; release gate is OWASP ASVS Level 1 (checklist 
 ## G. Testing Strategy
 
 Follow `docs/08-testing-strategy.md`. For every feature, in this order:
+
 1. Define expected behavior (cite the requirement/doc).
 2. Write or update tests.
 3. Implement.
@@ -152,8 +155,8 @@ Follow `docs/08-testing-strategy.md`. For every feature, in this order:
 Follow `docs/09-devops.md`. Current state: no pipeline yet — Phase 0 creates it.
 
 - **CI/CD:** GitHub Actions. PRs: typecheck → lint → unit → API/integration → build. `main`:
-  + E2E + load smoke → auto-deploy staging. `v*` tag: manual approval → prod. Nothing reaches prod
-  without a green pipeline.
+  - E2E + load smoke → auto-deploy staging. `v*` tag: manual approval → prod. Nothing reaches prod
+    without a green pipeline.
 - **Containers:** multi-stage Dockerfiles, non-root runtime user, images tagged by git SHA.
   Compose per environment (dev: api, web, postgres, minio; staging/prod: + Caddy).
 - **Rollback:** redeploy the previous SHA tag (documented, one command).
@@ -192,6 +195,7 @@ These tools are **not** auto-synced — invoke explicitly and verify output.
 - **Grill Me** — requirements discovery and decision interviews. The original interview is recorded
   in `docs/INTERVIEW-RESULTS.md`. Use Grill Me (record decisions) whenever a new requirement or
   ambiguity arises instead of guessing; append resulting decisions to the relevant `docs/` file.
+
 #### Obsidian (curated documentation — hand-maintained)
 
 - Vault `Obsidian Vault`, folder `Clinic Management System/` (Home, Product Requirements,
@@ -222,7 +226,7 @@ These tools are **not** auto-synced — invoke explicitly and verify output.
 - `_graphify/` subfolder in the vault = generated node notes (one per graph node). **Never edit;
   regenerate wholesale** after each graph rebuild.
 - Curated vault notes link into `_graphify/` with wikilinks; findings are cited in `Graph
-  Snapshot.md` (dated digest: god nodes, surprising connections, suggested questions) — that note
+Snapshot.md` (dated digest: god nodes, surprising connections, suggested questions) — that note
   is the only place graph findings live in the vault, to avoid duplication.
 - No automatic synchronization between the repo and the vault. The two flows above (code change →
   graph refresh; design change → vault notes refresh) are the only sync points.
@@ -253,6 +257,7 @@ These tools are **not** auto-synced — invoke explicitly and verify output.
 ## M. Definition of Done
 
 A task is done only when **all** hold:
+
 - [ ] The requirement (cited from `docs/`) is satisfied.
 - [ ] Code follows this file and existing conventions; no `any`/TODO debt without a tracker note.
 - [ ] Tests written/updated and **executed** — results reported honestly.

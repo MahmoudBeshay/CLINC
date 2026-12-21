@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 import { PrismaClient, StaffRole } from '@prisma/client';
 
 const prisma = new PrismaClient();
@@ -12,25 +11,72 @@ async function main() {
   const branchA = await prisma.branch.upsert({
     where: { id: 'branch-a' },
     update: {},
-    create: { id: 'branch-a', name: 'Branch A — Nile', address: '12 Corniche El Nil, Cairo', taxRate: 0 },
+    create: {
+      id: 'branch-a',
+      name: 'Branch A — Nile',
+      address: '12 Corniche El Nil, Cairo',
+      taxRate: 0,
+    },
   });
   const branchB = await prisma.branch.upsert({
     where: { id: 'branch-b' },
     update: {},
-    create: { id: 'branch-b', name: 'Branch B — Maadi', address: '45 Road 9, Maadi, Cairo', taxRate: 0 },
+    create: {
+      id: 'branch-b',
+      name: 'Branch B — Maadi',
+      address: '45 Road 9, Maadi, Cairo',
+      taxRate: 0,
+    },
   });
 
   const people = [
-    { id: 'user-super-admin', fullName: 'Samia Owner', role: StaffRole.SUPER_ADMIN, phone: '+201001000001', branches: [] as string[] },
-    { id: 'user-branch-admin-a', fullName: 'Ahmed Admin A', role: StaffRole.BRANCH_ADMIN, phone: '+201001000002', branches: [branchA.id] },
-    { id: 'user-doctor-a', fullName: 'Dr. Layla Hassan', role: StaffRole.DOCTOR, phone: '+201001000003', branches: [branchA.id] },
-    { id: 'user-reception-a', fullName: 'Rania Reception', role: StaffRole.RECEPTIONIST, phone: '+201001000004', branches: [branchA.id] },
-    { id: 'user-branch-admin-b', fullName: 'Omar Admin B', role: StaffRole.BRANCH_ADMIN, phone: '+201001000005', branches: [branchB.id] },
-    { id: 'user-doctor-b', fullName: 'Dr. Karim Adel', role: StaffRole.DOCTOR, phone: '+201001000006', branches: [branchB.id] },
+    {
+      id: 'user-super-admin',
+      fullName: 'Samia Owner',
+      role: StaffRole.SUPER_ADMIN,
+      phone: '+201001000001',
+      branches: [] as string[],
+    },
+    {
+      id: 'user-branch-admin-a',
+      fullName: 'Ahmed Admin A',
+      role: StaffRole.BRANCH_ADMIN,
+      phone: '+201001000002',
+      branches: [branchA.id],
+    },
+    {
+      id: 'user-doctor-a',
+      fullName: 'Dr. Layla Hassan',
+      role: StaffRole.DOCTOR,
+      phone: '+201001000003',
+      branches: [branchA.id],
+    },
+    {
+      id: 'user-reception-a',
+      fullName: 'Rania Reception',
+      role: StaffRole.RECEPTIONIST,
+      phone: '+201001000004',
+      branches: [branchA.id],
+    },
+    {
+      id: 'user-branch-admin-b',
+      fullName: 'Omar Admin B',
+      role: StaffRole.BRANCH_ADMIN,
+      phone: '+201001000005',
+      branches: [branchB.id],
+    },
+    {
+      id: 'user-doctor-b',
+      fullName: 'Dr. Karim Adel',
+      role: StaffRole.DOCTOR,
+      phone: '+201001000006',
+      branches: [branchB.id],
+    },
   ];
 
   const passwordHash = await hash(devPassword);
-  for (const p of people) {    await prisma.user.upsert({
+  for (const p of people) {
+    await prisma.user.upsert({
       where: { id: p.id },
       update: {},
       create: {
