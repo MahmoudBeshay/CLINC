@@ -30,7 +30,7 @@ module.exports = tseslint.config(
     },
   },
   {
-    files: ['apps/api/src/main.ts', 'apps/api/prisma/*.ts', 'apps/api/prisma/*.mjs'],
+    files: ['apps/api/src/main.ts', 'apps/api/prisma/*.ts', 'apps/api/prisma/*.mjs', 'apps/api/test/*.mjs'],
     rules: { 'no-console': 'off' },
   },
   {
