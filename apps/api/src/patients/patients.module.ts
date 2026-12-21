@@ -3,6 +3,8 @@ import { AuditModule } from '../audit/audit.module';
 import { RbacModule } from '../rbac/rbac.module';
 import { PatientMeController, PatientOtpController } from './patient-otp.controller';
 import { PatientOtpService } from './patient-otp.service';
+import { PatientsController } from './patients.controller';
+import { PatientsService } from './patients.service';
 
 /**
  * Patients module (Phase 1): OTP auth + self endpoints now; staff-side CRUD
@@ -12,8 +14,8 @@ import { PatientOtpService } from './patient-otp.service';
 @Global()
 @Module({
   imports: [RbacModule, AuditModule],
-  controllers: [PatientOtpController, PatientMeController],
-  providers: [PatientOtpService],
-  exports: [PatientOtpService],
+  controllers: [PatientOtpController, PatientMeController, PatientsController],
+  providers: [PatientOtpService, PatientsService],
+  exports: [PatientOtpService, PatientsService],
 })
 export class PatientsModule {}
