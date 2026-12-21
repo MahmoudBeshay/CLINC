@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
@@ -12,6 +13,7 @@ import { BranchScopeService, StaffPrincipal } from '../rbac/branch-scope.service
 import { SlotsService } from '../slots/slots.service';
 import { cairoDate } from '../slots/cairo-tz';
 import { NotificationService } from '../notifications/notification.service';
+import { PatientSelfScope } from '../patients/patient-self-scope';
 
 export interface BookAppointmentInput {
   doctorUserId: string;
@@ -36,6 +38,7 @@ export class AppointmentsService {
     private readonly scope: BranchScopeService,
     private readonly audit: AuditService,
     private readonly notifier: NotificationService,
+    private readonly selfScope: PatientSelfScope,
   ) {}
 
   async book(principal: Principal, dto: BookAppointmentInput) {
@@ -126,6 +129,99 @@ export class AppointmentsService {
     return appt;
   }
 
+  // ---------- state machine (Task 8) ----------
+
+  async changeStatus(
+    principal: Principal,
+    id: string,
+    body: { status: string; cancelReason?: string },
+  ) {
+    const isStaff = 'role' in (principal as object);
+    const now = new Date();
+
+    let appt;
+    if (isStaff) {
+      const staff = principal as StaffPrincipal;
+      if (!['RECEPTIONIST', 'BRANCH_ADMIN', 'SUPER_ADMIN'].includes(staff.role)) {
+        throw new ForbiddenException({ error: { code: 'forbidden', message: 'Not allowed' } });
+      }
+      appt = await this.prisma.appointment.findUnique({ where: { id } });
+      if (!appt) throw this.notFound('patient_not_found', 'Not found');
+      const visible = this.scope.visibleBranchIds(staff);
+      if (visible !== 'all' && !visible.includes(appt.branchId)) {
+        throw this.notFound('patient_not_found', 'Not found');
+      }
+    } else {
+      appt = await this.selfScope.assertOwnAppointment(principal.userId, id);
+    }
+
+    const to = body.status as AppointmentStatus;
+    if (!(to in APPOINTMENT_STATUS_SET)) {
+      throw this.invalidTransition();
+    }
+
+    if (appt.status === AppointmentStatus.SCHEDULED && to === AppointmentStatus.CANCELLED) {
+      if (!isStaff && !this.slots.isCancellableByPatient(appt.slotStart, now)) {
+        throw new UnprocessableEntityException({
+          error: {
+            code: 'cancellation_too_late',
+            message: 'Self-cancellation is possible up to 24h before. Call the front desk.',
+          },
+        });
+      }
+    } else if (!isAllowedTransition(appt.status, to, isStaff)) {
+      if (appt.status === AppointmentStatus.CHECKED_IN && to === AppointmentStatus.COMPLETED) {
+        throw new UnprocessableEntityException({
+          error: { code: 'completed_in_phase2', message: 'Completion is handled by the clinical flow.' },
+        });
+      }
+      throw this.invalidTransition();
+    }
+
+    const updated = await this.prisma.appointment.update({
+      where: { id },
+      data: {
+        status: to,
+        cancelReason: to === AppointmentStatus.CANCELLED ? body.cancelReason ?? null : undefined,
+        cancelBy: to === AppointmentStatus.CANCELLED ? principal.userId : undefined,
+      },
+    });
+
+    if (updated.patientId) {
+      const patient = await this.prisma.patient.findUnique({
+        where: { id: updated.patientId },
+        select: { userId: true },
+      });
+      if (patient?.userId) {
+        const type = to === AppointmentStatus.CANCELLED ? 'appointment_cancelled' : to === AppointmentStatus.CHECKED_IN ? 'checked_in' : null;
+        if (type) {
+          await this.notifier.notify(patient.userId, type, {
+            appointmentId: updated.id,
+            slotStart: updated.slotStart.toISOString(),
+          });
+        }
+      }
+    }
+
+    await this.audit.append({
+      action: 'appointment_status',
+      actorId: principal.userId,
+      actorRole: isStaff ? (principal as StaffPrincipal).role : 'patient',
+      entityType: 'appointment',
+      entityId: updated.id,
+      branchId: updated.branchId,
+      before: { status: appt.status },
+      after: { status: to },
+    });
+    return updated;
+  }
+
+  private invalidTransition() {
+    return new UnprocessableEntityException({
+      error: { code: 'invalid_transition', message: 'Not a valid status change' },
+    });
+  }
+
   private badSlot() {
     return new UnprocessableEntityException({
       error: { code: 'slot_not_available', message: 'Slot is not bookable' },
@@ -140,4 +236,19 @@ export class AppointmentsService {
 function cairoDateFromInstant(instant: Date): Date {
   const shifted = new Date(instant.getTime() + 3 * 3600 * 1000);
   return cairoDate(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1, shifted.getUTCDate());
+}
+
+const APPOINTMENT_STATUS_SET: Record<string, true> = {
+  SCHEDULED: true,
+  CHECKED_IN: true,
+  COMPLETED: true,
+  CANCELLED: true,
+  NO_SHOW: true,
+};
+
+function isAllowedTransition(from: AppointmentStatus, to: AppointmentStatus, isStaff: boolean): boolean {
+  if (from !== AppointmentStatus.SCHEDULED) return false; // CHECKED_IN→* is Phase 2 (completed) or invalid
+  if (to === AppointmentStatus.CANCELLED) return true; // staff always; patient gated by the 24h rule
+  if (to === AppointmentStatus.CHECKED_IN || to === AppointmentStatus.NO_SHOW) return isStaff;
+  return false;
 }
