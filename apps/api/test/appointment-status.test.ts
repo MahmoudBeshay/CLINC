@@ -87,8 +87,6 @@ describe('appointment status transitions', () => {
       .set('Authorization', `Bearer ${token}`)
       .send(body);
 
-  const now = () => new Date();
-
   it('staff may check in a scheduled appointment (audited)', async () => {
     const appt = await mkAppt('st-pu-1', new Date(Date.now() + 3600_000));
     const res = await patch(tokens['st-recept-a'], appt.id, { status: 'CHECKED_IN' });
