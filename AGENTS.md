@@ -192,14 +192,40 @@ These tools are **not** auto-synced — invoke explicitly and verify output.
 - **Grill Me** — requirements discovery and decision interviews. The original interview is recorded
   in `docs/INTERVIEW-RESULTS.md`. Use Grill Me (record decisions) whenever a new requirement or
   ambiguity arises instead of guessing; append resulting decisions to the relevant `docs/` file.
-- **Obsidian** — vault `Obsidian Vault`, folder `Clinic Management System/` (Home, Product
-  Requirements, Architecture, Database Design, API Design, Security, DevOps and CI-CD, ADRs).
-  These are **summaries for the human, not the source of truth** (the repo `docs/` is). When design
-  docs change, update the matching vault note explicitly (append, don't clobber) and tell the user
-  what was synced.
-- **Graphify** — codebase knowledge graph. `graphify-out/` does not exist yet (no code). Once it
-  exists: query the graph before raw grep for architecture/relationship questions; rebuild
-  incrementally (`--update`) after large changes and verify the graph is current before trusting it.
+#### Obsidian (curated documentation — hand-maintained)
+
+- Vault `Obsidian Vault`, folder `Clinic Management System/` (Home, Product Requirements,
+  Architecture, Database Design, API Design, Security, DevOps and CI-CD, ADRs, Graph Snapshot).
+- These notes are **summaries for the human, not the source of truth** — the repo `docs/` is.
+- MUST read a vault note before modifying it; prefer **append** over overwrite. Never clobber
+  hand-written content.
+- When `docs/` changes (architecture or requirements), update the matching vault note in the same
+  change: append a short "Updated" entry, keep the summary accurate. Do NOT copy full doc content
+  into the vault (summaries + source pointers only).
+
+#### Graphify (codebase relationship/dependency analysis — generated)
+
+- **Source of relationship analysis.** For "what touches X / who calls Y / how does feature Z span
+  files" questions, query the graph (`graphify query`, `callers`, `chain`, `explain`) BEFORE raw
+  grep, once `graphify-out/graph.json` exists. Use plain grep for literal strings/comments.
+- `graphify-out/` is the **dedicated generated directory** in the repo: git-ignored, never
+  hand-edited, fully regenerable.
+- **Regeneration triggers** (reassess after significant code changes, don't auto-run):
+  - After merging a feature: `graphify --update` (incremental).
+  - After deletions/restructuring: full rebuild with `--force`.
+  - When the vault export is stale: `graphify export obsidian --dir "<vault>\\Clinic Management System\\_graphify"`.
+- **Never treat generated output as authoritative documentation** — verify cited findings against
+  the actual source before stating them as fact. Citations in the vault carry a date.
+
+#### Graph × Obsidian link conventions
+
+- `_graphify/` subfolder in the vault = generated node notes (one per graph node). **Never edit;
+  regenerate wholesale** after each graph rebuild.
+- Curated vault notes link into `_graphify/` with wikilinks; findings are cited in `Graph
+  Snapshot.md` (dated digest: god nodes, surprising connections, suggested questions) — that note
+  is the only place graph findings live in the vault, to avoid duplication.
+- No automatic synchronization between the repo and the vault. The two flows above (code change →
+  graph refresh; design change → vault notes refresh) are the only sync points.
 
 ## K. Documentation Standards
 
