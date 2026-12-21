@@ -1,0 +1,161 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Tenancy ----------
+
+model Branch {
+  id        String   @id @default(uuid())
+  name      String
+  address   String?
+  phone     String?
+  taxRate   Decimal  @default(0) @db.Decimal(5, 2)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  staffAssignments StaffAssignment[]
+  doctorBranches   DoctorBranch[]
+  schedules        DoctorSchedule[]
+  auditLogs        AuditLog[]
+  @@map("branch")
+}
+
+// ---------- Identity (staff + future patient identities share `User`) ----------
+
+enum StaffRole {
+  SUPER_ADMIN
+  BRANCH_ADMIN
+  DOCTOR
+  RECEPTIONIST
+}
+
+model User {
+  id            String     @id @default(uuid())
+  fullName      String
+  email         String?    @unique
+  phone         String?    @unique
+  passwordHash  String?
+  role          StaffRole?
+  totpSecret    String?
+  totpEnabled   Boolean    @default(false)
+  active        Boolean    @default(true)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  staffAssignments StaffAssignment[]
+  doctorProfile    Doctor?
+  refreshTokens    RefreshToken[]
+  auditLogs        AuditLog[]
+
+  @@index([role])
+  @@map("user")
+}
+
+model StaffAssignment {
+  userId    String
+  branchId  String
+  createdAt DateTime @default(now())
+
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch  Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([userId, branchId])
+  @@map("staff_assignment")
+}
+
+// ---------- Doctors & schedules ----------
+
+model Doctor {
+  id           String   @id @default(uuid())
+  userId       String   @unique
+  specialty    String?
+  slotMinutes  Int      @default(15)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user        User             @relation(fields: [userId], references: [id])
+  branches    DoctorBranch[]
+  schedules   DoctorSchedule[]
+  @@map("doctor")
+}
+
+model DoctorBranch {
+  doctorId          String
+  branchId          String
+  consultationFee   Decimal @db.Decimal(10, 2)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  doctor    Doctor         @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  branch    Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([doctorId, branchId])
+  @@map("doctor_branch")
+}
+
+model DoctorSchedule {
+  id         String   @id @default(uuid())
+  doctorId   String
+  branchId   String
+  weekday    Int // 0=Sun..6=Sat
+  start      String // "HH:MM"
+  end        String // "HH:MM"
+  breaks     String   @default("[]") // JSON: [{start,end}]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  doctor Doctor @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([doctorId, branchId, weekday])
+  @@map("doctor_schedule")
+}
+
+// ---------- Auth ----------
+
+model RefreshToken {
+  id         String    @id @default(uuid())
+  userId     String
+  tokenHash  String    @unique
+  familyId   String // rotation family: reuse of an old token revokes the whole family
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  replacedBy String?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_token")
+}
+
+// ---------- Audit (append-only; app DB role gets INSERT only) ----------
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actorRole  String?
+  action     String
+  entityType String
+  entityId   String?
+  branchId   String?
+  ip         String?
+  before     Json?
+  after      Json?
+  createdAt  DateTime @default(now())
+
+  actor  User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([branchId, createdAt])
+  @@map("audit_log")
+}
