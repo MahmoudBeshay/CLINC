@@ -141,4 +141,22 @@ describe('patient OTP auth', () => {
       .set('Authorization', `Bearer ${patientAccess}`);
     expect(res.status).toBe(401);
   });
+
+  it('each OTP request is audited with the requesting phone (forensics for OTP spam)', async () => {
+    const before = await prisma.auditLog.count({ where: { action: 'patient_otp_login.request' } });
+    const res = await requestOtp(OTP_PHONE);
+    expect(res.status).toBe(200);
+    const rows = await prisma.auditLog.findMany({ where: { action: 'patient_otp_login.request' } });
+    expect(rows.length).toBe(before + 1);
+    expect(rows[rows.length - 1].after).toMatchObject({ phone: OTP_PHONE });
+  });
+
+  it('a failed OTP verify is audited with the phone (attacker identity when no user exists)', async () => {
+    const before = await prisma.auditLog.count({ where: { action: 'patient_otp_login.failed' } });
+    const res = await verifyOtp(OTP_PHONE, '000000');
+    expect(res.status).toBe(401);
+    const rows = await prisma.auditLog.findMany({ where: { action: 'patient_otp_login.failed' } });
+    expect(rows.length).toBe(before + 1);
+    expect(rows[rows.length - 1].after).toMatchObject({ phone: OTP_PHONE });
+  });
 });

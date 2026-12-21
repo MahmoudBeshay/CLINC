@@ -12,7 +12,6 @@ import { Inject } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { SMS_SENDER, SmsSender } from '../notifications/sms.sender';
-import { OtpRateLimiter } from './otp-rate-limiter';
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -44,8 +43,6 @@ export interface OtpVerifyResult {
  */
 @Injectable()
 export class PatientOtpService {
-  private readonly limiter = new OtpRateLimiter();
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
@@ -55,13 +52,33 @@ export class PatientOtpService {
   ) {}
 
   async requestOtp(phone: string, ip?: string): Promise<void> {
-    if (this.limiter.isBlocked(phone)) {
+    // Rate limit (docs/07-threat-model.md T8): 5/min + 15/hour per phone,
+    // persisted via otp_code rows (one row per request) so the limits hold
+    // across restarts and future extra api instances — not just one process.
+    const now = Date.now();
+    const [inLastMinute, inLastHour] = await Promise.all([
+      this.prisma.otpCode.count({
+        where: { phone, createdAt: { gte: new Date(now - 60_000) } },
+      }),
+      this.prisma.otpCode.count({
+        where: { phone, createdAt: { gte: new Date(now - 3_600_000) } },
+      }),
+    ]);
+    if (inLastMinute >= 5 || inLastHour >= 15) {
       throw new HttpException(
         { error: { code: 'otp_rate_limited', message: 'Too many codes requested. Try again later.' } },
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
-    this.limiter.record(phone);
+    // Audit the request itself (phone in `after`: unauthenticated event, and
+    // audit_log is the restricted forensic store — pino redacts phone by design).
+    await this.audit.append({
+      action: 'patient_otp_login.request',
+      actorId: null,
+      entityType: 'user',
+      after: { phone },
+      ip,
+    });
 
     // Dev convenience only: a fixed, known code when DEV_OTP is set AND we are
     // not in production. Production OTPs are always random (no logs, no outbox).
@@ -78,7 +95,6 @@ export class PatientOtpService {
         expiresAt: new Date(Date.now() + 5 * 60 * 1000),
       },
     });
-    // Never log the code or the phone (PHI).
     const sent = await this.sms.send(phone, `Your CMS Clinic login code: ${code}`);
     if (!sent) {
       throw new HttpException(
@@ -86,7 +102,6 @@ export class PatientOtpService {
         HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
-    void ip;
   }
 
   async verify(phone: string, code: string, fullNameAr?: string, ip?: string): Promise<OtpVerifyResult> {
@@ -112,6 +127,7 @@ export class PatientOtpService {
         action: 'patient_otp_login.failed',
         actorId: staffUser?.id ?? null,
         entityType: 'user',
+        after: { phone },
         ip,
       });
       throw new UnauthorizedException({
