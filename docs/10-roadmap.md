@@ -22,6 +22,21 @@ AR/EN + RTL · admin: branches, staff, doctors, schedules.
 
 ## Phase 1 — Patients & Appointments
 
+**Status: COMPLETE (2026-12-21).** Gate verified live on the dev stack: patient +201002000001
+logged in via OTP → saw profile → picked branch/doctor/date → booked a slot (source PATIENT,
+booking_confirm in-app+SMS) → reminder job queued at slot−24h → cancelled within the 24h rule
+(job dropped, cancel notification sent) → branch admin's day list shows it. 98/98 API tests green
+incl. AC1 (cross-branch 404/403), AC3 (10 parallel bookings → exactly one 201, partial unique
+index), AC5 (audit rows for create/cancel/patient-view; append-only DB role). Shipped: patient
+OTP auth (5/min + 15/hr rate limits, 5-attempt codes, `type:patient` JWTs, self-scope guard),
+patient CRUD with duplicate warnings, slot engine (30-day window, breaks, 24h cancel boundary),
+availability, booking with atomic slot claim, state machine (check-in/no-show/cancel), staff +
+patient appointment lists, Postgres job runner (SKIP LOCKED claims, 3-attempt retry) + 24h
+reminder, notification fan-out (in-app + SMS via `SmsSender` interface; `none` provider in dev —
+real gateway still a human decision, one-file drop-in), patient web portal (AR/EN RTL), public
+branch/doctor catalog. Dev-only `DEV_OTP` env for known login codes. Deferred: patient web
+auto-refresh (re-login on 15-min expiry), walk-in flow (Phase 2 with visits).
+
 Patient registration/search/duplicate-warning · patient portal (OTP login, profile, history) · slot
 engine + availability API + atomic claim · staff booking + patient booking (30-day window, 24h
 cancel rule) · check-in/no-show · reminder job + SMS gateway (1 provider) · in-app notifications.

@@ -4,6 +4,13 @@ Single PostgreSQL instance. Conventions: `uuid` PKs, `created_at`/`updated_at` t
 rows, `created_by`/`updated_by` where meaningful. Branch-scoped tables carry `branch_id`.
 Clinical tables are **append-only in practice** (no destructive app writes; see ADR-0010).
 
+> **Implemented column naming (Phase 0/1):** DB columns are the quoted camelCase Prisma field
+> names (`createdAt`, `branchId` …) — established by the Phase 0 init migration and used
+> throughout the ORM; the snake_case spellings in this doc are descriptive, not literal DDL.
+> Phase 1 tables (`patient`, `otp_code`, `appointment`, `job`, `notification`) ship as designed,
+> incl. the partial unique index `appointment_slot_claim` on
+> `appointment(doctorId, slotStart) WHERE status IN ('SCHEDULED','CHECKED_IN')` (atomic slot claim).
+
 ## ERD
 
 ```mermaid
