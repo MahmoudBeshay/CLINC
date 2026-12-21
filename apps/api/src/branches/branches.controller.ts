@@ -18,7 +18,7 @@ export class BranchesController {
 
   @Get()
   @Roles(StaffRole.SUPER_ADMIN, StaffRole.BRANCH_ADMIN)
-  async list(@Req() req: { user: { userId: string; role: StaffRole; branchIds: string[] } }) {
+  async list(@Req() req: { user: { type: 'staff'; userId: string; role: StaffRole; branchIds: string[] } }) {
     return { data: await this.branches.list(req.user) };
   }
 
@@ -26,7 +26,7 @@ export class BranchesController {
   @Roles(StaffRole.SUPER_ADMIN, StaffRole.BRANCH_ADMIN)
   async get(
     @Param('branchId') branchId: string,
-    @Req() req: { user: { userId: string; role: StaffRole; branchIds: string[] } },
+    @Req() req: { user: { type: 'staff'; userId: string; role: StaffRole; branchIds: string[] } },
   ) {
     return { data: await this.branches.get(req.user, branchId) };
   }
@@ -35,7 +35,7 @@ export class BranchesController {
   @Roles(StaffRole.SUPER_ADMIN)
   async create(
     @Body() dto: CreateBranchDto,
-    @Req() req: { user: { userId: string; role: StaffRole; branchIds: string[] } },
+    @Req() req: { user: { type: 'staff'; userId: string; role: StaffRole; branchIds: string[] } },
   ) {
     return { data: await this.branches.create(req.user, dto) };
   }
@@ -45,7 +45,7 @@ export class BranchesController {
   async update(
     @Param('branchId') branchId: string,
     @Body() dto: UpdateBranchDto,
-    @Req() req: { user: { userId: string; role: StaffRole; branchIds: string[] } },
+    @Req() req: { user: { type: 'staff'; userId: string; role: StaffRole; branchIds: string[] } },
   ) {
     return { data: await this.branches.update(req.user, branchId, dto) };
   }

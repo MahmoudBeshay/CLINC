@@ -3,7 +3,7 @@ import argon2 from 'argon2';
 import { INestApplication } from '@nestjs/common';
 import { createTestApp, request as Request } from './helpers/test-app';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { StaffRole } from '@prisma/client';
+import { AppointmentStatus, StaffRole } from '@prisma/client';
 
 /**
  * Appointment lists (docs/06-api-design.md): staff branch-scoped list + today,
@@ -27,7 +27,7 @@ describe('appointment lists (staff branch-scoped, patient self-scoped)', () => {
     tokens[id] = res.body.accessToken;
   };
 
-  const mk = async (n: string, branchId: string, patientUserId: string, slotStart: Date, status = 'SCHEDULED' as const) => {
+  const mk = async (n: string, branchId: string, patientUserId: string, slotStart: Date, status: AppointmentStatus = AppointmentStatus.SCHEDULED) => {
     const patientId = `ls-pat-${patientUserId}`;
     if (!(await prisma.patient.findUnique({ where: { id: patientId } }))) {
       await prisma.patient.create({
