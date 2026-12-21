@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# docs/09-devops.md: PRs run typecheck -> lint -> tests -> build. Nothing reaches
+# main without a green pipeline. E2E/load smoke + staging deploy arrive in Phase 1.
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: cms_app
+          POSTGRES_PASSWORD: cms_app
+          POSTGRES_DB: cms_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cms_app"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Matches apps/api/test/global-setup.ts; vitest injects the rest.
+      DATABASE_URL: postgresql://cms_app:cms_app@localhost:5432/cms_test?schema=public
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Prisma generate
+        run: npm run prisma:generate -w @cms/api
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tests (unit + API/integration against Postgres)
+        run: npm run test
+
+      - name: Build
+        run: npm run build
