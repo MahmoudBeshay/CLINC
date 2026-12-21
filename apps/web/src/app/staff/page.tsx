@@ -21,7 +21,7 @@ export default function StaffDashboardPage() {
   const router = useRouter();
   const [me, setMe] = useState<StaffMe | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [error] = useState<string | null>(null);
 
   useEffect(() => {
     if (!getAccessToken()) {

@@ -30,7 +30,7 @@ export class AuditController {
   @Get()
   async list(
     @Query() query: AuditListQuery,
-    @Req() req: { user: { userId: string; role: StaffRole; branchIds: string[] } },
+    @Req() req: { user: { type: 'staff'; userId: string; role: StaffRole; branchIds: string[] } },
   ) {
     const principal: StaffPrincipal = req.user;
     const limit = Math.min(Math.max(parseInt(query.limit ?? '50', 10) || 50, 1), 100);

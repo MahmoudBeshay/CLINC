@@ -24,8 +24,9 @@ Conventions:
 
 ## Branches & administration
 
-| Method   | Path                               | Access                          |
+| Method | Path                               | Access                          |
 | -------- | ---------------------------------- | ------------------------------- |
+| GET      | /branches                          | SA (staff) · **public** (catalog) |
 | GET/POST | /branches                          | SA                              |
 | PATCH    | /branches/{id}                     | SA (BA: own branch tax/contact) |
 | GET/POST | /staff · PATCH /staff/{id}         | SA / BA(branch)                 |
@@ -54,6 +55,16 @@ Conventions:
 | GET    | /appointments?date=&branch=              | staff (branch) / PAT (self)                                 |
 | PATCH  | /appointments/{id}/status                | REC/BA (checkin, no_show, cancel) / PAT (self-cancel rules) |
 | GET    | /appointments/today                      | REC/BA/DOC (branch)                                         |
+| GET    | /me/patient                              | PAT (self)                                                  |
+| GET    | /me/appointments?from=&to=               | PAT (self only — other patients 404)                        |
+| GET    | /doctors                                 | **public** (patient booking catalog; optional `?branch=`)   |
+
+## Implemented error codes (Phase 1)
+
+`unauthorized`, `forbidden`, `not_found`, `validation_failed` (Phase 0) plus: `otp_invalid`,
+`otp_rate_limited`, `not_a_patient`, `patient_phone_taken`, `patient_not_active`,
+`date_out_of_window`, `slot_not_available`, `slot_taken` (409), `invalid_transition`,
+`completed_in_phase2`, `cancellation_too_late` (422).
 
 ## Clinical
 
