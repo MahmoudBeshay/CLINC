@@ -38,6 +38,11 @@ jobs:
       - name: Install
         run: npm ci
 
+      # api/web resolve @cms/shared via its package main (dist/), which is
+      # git-ignored — build it before any typecheck/test/build of the apps.
+      - name: Build shared package
+        run: npm run build -w @cms/shared
+
       - name: Prisma generate
         run: npm run prisma:generate -w @cms/api
 
