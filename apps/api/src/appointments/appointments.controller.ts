@@ -1,20 +1,29 @@
-import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { PortalJwtGuard } from '../auth/portal.guard';
 import { StaffPrincipal } from '../rbac/branch-scope.service';
 import { AvailabilityService } from './availability.service';
+import { AppointmentsService } from './appointments.service';
+import { BookAppointmentDto } from './appointments.dto';
 
 type AnyPrincipal = StaffPrincipal | { type: 'patient'; userId: string };
 
 /**
- * Availability (docs/06-api-design.md): GET /doctors/{id}/availability?date=&branch=
- * Access: staff (branch-scoped) + patient (self). Booking/lists join here (Tasks 7-9).
+ * Appointments (docs/06-api-design.md): availability (Task 6), booking (Task 7).
  */
-@Controller('doctors')
+@Controller()
 @UseGuards(PortalJwtGuard)
 export class AppointmentsController {
-  constructor(private readonly availability: AvailabilityService) {}
+  constructor(
+    private readonly availability: AvailabilityService,
+    private readonly appointments: AppointmentsService,
+  ) {}
 
-  @Get(':doctorUserId/availability')
+  @Post('appointments')
+  async book(@Body() dto: BookAppointmentDto, @Req() req: { user: AnyPrincipal }) {
+    return { data: await this.appointments.book(req.user, dto) };
+  }
+
+  @Get('doctors/:doctorUserId/availability')
   async doctorAvailability(
     @Param('doctorUserId') doctorUserId: string,
     @Query('date') date: string,
