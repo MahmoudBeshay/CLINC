@@ -73,3 +73,22 @@ attributed `clinical_note` rows. `audit_log` is append-only (INSERT-only DB role
 clinical data for any role; deactivation hides, preserves.
 **Consequences:** (+) strong integrity/audit story (threat T1–T3). (−) doctors can't "fix" typos in
 place — they add a correction note (acceptable, and the honest clinical norm).
+
+## Phase 0 tooling decisions
+
+### ADR-0011 — Prisma as the ORM
+**Context:** Phase 0 must commit to an ORM (TBD in AGENTS.md): Prisma vs TypeORM.
+**Decision:** Prisma. **Why:** first-class TypeScript (generated types feed `packages/shared`),
+transaction API fits the slot-claim and billing state machines, `migrate diff` yields reviewable
+SQL, `prisma migrate` is a clean CI gate. TypeORM's decorators fight strict TS and its migrations
+are less predictable.
+**Consequences:** (+) typed models end-to-end, simple CI. (−) Prisma Client runtime overhead —
+irrelevant at this scale.
+
+### ADR-0012 — Monorepo tooling: npm workspaces + Vitest + ESLint(flat)/Prettier
+**Context:** Simplest toolchain that satisfies AGENTS.md (strict TS, lint gate, one test runner
+across apps).
+**Decision:** npm workspaces (no pnpm/turborepo until parallelism is felt); Vitest everywhere
+(fast, TS-native, shared config); ESLint flat config + Prettier; Conventional Commits.
+**Consequences:** (+) zero extra moving parts, one lockfile, CI is one language of commands.
+(−) npm workspaces installs slower than pnpm — acceptable at 3 packages.
