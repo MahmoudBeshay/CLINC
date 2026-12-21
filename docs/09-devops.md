@@ -29,6 +29,11 @@ VPS (Hetzner or Egypt/regional host at go-live)
 
 - Multi-stage Dockerfile per app (deps → build → slim runtime, non-root user).
 - Image tagged by git SHA; compose pins the SHA (reproducible deploys, instant rollback = previous tag).
+- **Dev images (shipped Phase 1):** `apps/api/Dockerfile` and `apps/web/Dockerfile`, build
+  context = repo root (npm workspaces). The API image keeps the full dependency tree (incl. the
+  prisma CLI) so `migrate deploy` runs at boot; it is a localhost dev image, not a production
+  image — production image slimming is post-MVP. Web uses Next standalone output; the browser
+  API URL is baked in at build time (`NEXT_PUBLIC_API_URL` compose build arg).
 
 ## CI/CD pipeline (`.github/workflows/ci.yml` + `deploy.yml`)
 

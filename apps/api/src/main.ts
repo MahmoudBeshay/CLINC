@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
+import { envSchema } from './config/env';
 import { pinoHttp } from 'pino-http';
 import pino from 'pino';
 
@@ -37,6 +38,14 @@ async function bootstrap(): Promise<void> {
     })
   );
   app.enableShutdownHooks();
+
+  // Browser portal is cross-origin (web :3000 -> api :3001). Only the
+  // configured WEB_URL origin is allowed; bearer auth needs no credentials.
+  const webUrl = envSchema.parse(process.env).WEB_URL;
+  app.enableCors({
+    origin: (origin: string | undefined, cb: (e: Error | null, o?: string | boolean) => void) =>
+      cb(null, origin === webUrl),
+  });
 
   const port = Number(process.env.PORT ?? 3001);
   await app.listen(port);
