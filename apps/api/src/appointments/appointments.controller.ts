@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { IsIn, IsOptional, IsString } from 'class-validator';
 import { PortalJwtGuard } from '../auth/portal.guard';
 import { StaffPrincipal } from '../rbac/branch-scope.service';
@@ -27,6 +27,35 @@ export class AppointmentsController {
     private readonly availability: AvailabilityService,
     private readonly appointments: AppointmentsService,
   ) {}
+
+  @Get('appointments')
+  async list(
+    @Query('date') date?: string,
+    @Query('branch') branch?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('per_page') perPage?: string,
+    @Req() req?: { user: AnyPrincipal },
+  ) {
+    if (!req?.user || req.user.type !== 'staff') {
+      throw new ForbiddenException({ error: { code: 'forbidden', message: 'Staff only' } });
+    }
+    return this.appointments.listStaff(req.user, {
+      date,
+      branch,
+      status,
+      page: page ? Number(page) : undefined,
+      perPage: perPage ? Number(perPage) : undefined,
+    });
+  }
+
+  @Get('appointments/today')
+  async today(@Req() req?: { user: AnyPrincipal }) {
+    if (!req?.user || req.user.type !== 'staff') {
+      throw new ForbiddenException({ error: { code: 'forbidden', message: 'Staff only' } });
+    }
+    return this.appointments.todayStaff(req.user);
+  }
 
   @Post('appointments')
   async book(@Body() dto: BookAppointmentDto, @Req() req: { user: AnyPrincipal }) {

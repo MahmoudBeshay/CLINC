@@ -6,12 +6,11 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { AppointmentSource, AppointmentStatus, Prisma } from '@prisma/client';
-import { PrismaService } from '../prisma/prisma.service';
+import { AppointmentSource, AppointmentStatus, Prisma } from '@prisma/client';import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { BranchScopeService, StaffPrincipal } from '../rbac/branch-scope.service';
 import { SlotsService } from '../slots/slots.service';
-import { cairoDate } from '../slots/cairo-tz';
+import { cairoDate, toCairoDayKey } from '../slots/cairo-tz';
 import { NotificationService } from '../notifications/notification.service';
 import { PatientSelfScope } from '../patients/patient-self-scope';
 
@@ -214,6 +213,77 @@ export class AppointmentsService {
       after: { status: to },
     });
     return updated;
+  }
+
+  // ---------- lists (Task 9) ----------
+
+  async listStaff(
+    principal: StaffPrincipal,
+    opts: { date?: string; branch?: string; status?: string; page?: number; perPage?: number },
+  ) {
+    const where: Prisma.AppointmentWhereInput = {};
+    const visible = this.scope.visibleBranchIds(principal);
+    if (visible !== 'all') where.branchId = { in: visible };
+    if (opts.branch) {
+      this.scope.assertCanAccessBranch(principal, opts.branch);
+      where.branchId = opts.branch;
+    }
+    if (opts.status && !(opts.status in APPOINTMENT_STATUS_SET)) {
+      throw new BadRequestException({ error: { code: 'bad_status', message: 'Unknown status filter' } });
+    }
+    if (opts.status) where.status = opts.status as AppointmentStatus;
+    if (opts.date) where.slotStart = this.dayRange(opts.date);
+
+    const page = Math.max(1, opts.page ?? 1);
+    const perPage = Math.min(100, Math.max(1, opts.perPage ?? 20));
+    const [data, total] = await Promise.all([
+      this.prisma.appointment.findMany({
+        where,
+        orderBy: opts.date ? { slotStart: 'asc' } : { createdAt: 'desc' },
+        skip: (page - 1) * perPage,
+        take: perPage,
+      }),
+      this.prisma.appointment.count({ where }),
+    ]);
+    return { data, meta: { page, total } };
+  }
+
+  async todayStaff(principal: StaffPrincipal) {
+    const where: Prisma.AppointmentWhereInput = {};
+    const visible = this.scope.visibleBranchIds(principal);
+    if (visible !== 'all') where.branchId = { in: visible };
+    where.slotStart = this.dayRange(toCairoDayKey(new Date()));
+    const data = await this.prisma.appointment.findMany({
+      where,
+      orderBy: { slotStart: 'asc' },
+      include: { patient: { select: { fullNameAr: true, mobile: true } } },
+    });
+    return { data };
+  }
+
+  async patientList(patientUserId: string, from?: string, to?: string) {
+    const patient = await this.prisma.patient.findUnique({ where: { userId: patientUserId } });
+    if (!patient) return { data: [] };
+    const where: Prisma.AppointmentWhereInput = { patientId: patient.id };
+    const range: { gte?: Date; lt?: Date } = {};
+    if (from) range.gte = this.dayRange(from).gte;
+    if (to) range.lt = this.dayRange(to).lt;
+    where.slotStart = range;
+    const data = await this.prisma.appointment.findMany({
+      where,
+      orderBy: { slotStart: 'asc' },
+      include: { doctor: { include: { user: { select: { fullName: true } } } } },
+    });
+    return { data };
+  }
+
+  private dayRange(dateStr: string): { gte: Date; lt: Date } {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      throw new BadRequestException({ error: { code: 'bad_date', message: 'date must be YYYY-MM-DD' } });
+    }
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const gte = cairoDate(y, m, d);
+    return { gte, lt: new Date(gte.getTime() + 86_400_000) };
   }
 
   private invalidTransition() {
