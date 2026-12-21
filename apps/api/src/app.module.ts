@@ -8,6 +8,7 @@ import { RbacModule } from './rbac/rbac.module';
 import { BranchesModule } from './branches/branches.module';
 import { StaffModule } from './staff/staff.module';
 import { DoctorsModule } from './doctors/doctors.module';
+import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { DoctorsModule } from './doctors/doctors.module';
     BranchesModule,
     StaffModule,
     DoctorsModule,
+    NotificationsModule,
   ],
 })
 export class AppModule {}
