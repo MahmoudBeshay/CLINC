@@ -1,35 +1,37 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/language-provider';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1';
+import { staffLogin, ApiError } from '@/lib/api';
 
 /**
- * Staff login form. Wires to POST /auth/staff/login (Phase 0 auth increment).
- * Phase 0: submits and shows the raw result; session handling lands with the auth increment.
+ * Staff login (Phase 0). On success stores the access token and routes to the
+ * dashboard. TOTP is enforced server-side for enabled admins; the TOTP field is
+ * surfaced when the API reports totp_required.
  */
 export default function StaffLoginPage() {
   const { t } = useI18n();
+  const router = useRouter();
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [needTotp, setNeedTotp] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
-    setResult(null);
+    setError(null);
     try {
-      const res = await fetch(`${API_URL}/auth/staff/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, password }),
-      });
-      const body = await res.json();
-      setResult(res.ok ? 'OK (auth lands with the auth increment)' : JSON.stringify(body));
+      await staffLogin(phone, password, totpCode || undefined);
+      router.push('/staff');
     } catch (err) {
-      setResult(`API unreachable: ${String(err)}`);
+      if (err instanceof ApiError && err.code === 'totp_required') {
+        setNeedTotp(true);
+      }
+      setError(err instanceof Error ? err.message : 'Login failed');
     } finally {
       setBusy(false);
     }
@@ -44,6 +46,7 @@ export default function StaffLoginPage() {
         value={phone}
         onChange={(e) => setPhone(e.target.value)}
         required
+        autoComplete="tel"
       />
       <input
         type="password"
@@ -51,11 +54,22 @@ export default function StaffLoginPage() {
         value={password}
         onChange={(e) => setPassword(e.target.value)}
         required
+        autoComplete="current-password"
       />
+      {needTotp && (
+        <input
+          type="text"
+          inputMode="numeric"
+          placeholder="TOTP"
+          value={totpCode}
+          onChange={(e) => setTotpCode(e.target.value)}
+          required
+        />
+      )}
       <button type="submit" disabled={busy}>
         {busy ? '…' : t('signIn')}
       </button>
-      {result && <pre style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{result}</pre>}
+      {error && <p style={{ color: 'crimson', fontSize: 13 }}>{error}</p>}
       <p style={{ fontSize: 12, opacity: 0.7 }}>
         Dev seed: +201001000002 (branch admin A) · Dev-Only-Password-123!
       </p>
