@@ -4,6 +4,8 @@ import { envSchema } from './config/env';
 import { HealthModule } from './health/health.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
+import { RbacModule } from './rbac/rbac.module';
+import { BranchesModule } from './branches/branches.module';
 
 @Module({
   imports: [
@@ -14,6 +16,8 @@ import { AuthModule } from './auth/auth.module';
     PrismaModule,
     HealthModule,
     AuthModule,
+    RbacModule,
+    BranchesModule,
   ],
 })
 export class AppModule {}
