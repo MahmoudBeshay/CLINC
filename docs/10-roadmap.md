@@ -4,6 +4,7 @@ Sizes are rough (you + me). Gates are the real checkpoints — a phase is done w
 not when a date has passed. **No implementation until this plan is approved.**
 
 ## Phase 0 — Foundations
+
 Monorepo (`apps/web` Next.js, `apps/api` NestJS, `packages/shared` types) · Docker Compose dev env
 (api, web, postgres, minio) · CI (lint+typecheck+tests → build) · staff auth (Argon2id, JWT+refresh,
 TOTP for admins) · RBAC + branch-scoping scaffold · audit-log core (INSERT-only DB role) · i18n
@@ -11,6 +12,7 @@ AR/EN + RTL · admin: branches, staff, doctors, schedules.
 **Gate:** a branch admin logs in, sees only their branch, and the audit log shows their actions.
 
 ## Phase 1 — Patients & Appointments
+
 Patient registration/search/duplicate-warning · patient portal (OTP login, profile, history) · slot
 engine + availability API + atomic claim · staff booking + patient booking (30-day window, 24h
 cancel rule) · check-in/no-show · reminder job + SMS gateway (1 provider) · in-app notifications.
@@ -18,12 +20,14 @@ cancel rule) · check-in/no-show · reminder job + SMS gateway (1 provider) · i
 parallel-booking test proves no double-book.
 
 ## Phase 2 — Clinical
+
 Visit lifecycle + vitals · notes + ICD-10 diagnosis · lock-after-complete + correction notes ·
 prescriptions + AR/EN PDF · lab catalog/orders/result entry + patient notification · patient 360
 timeline (cross-branch history).
 **Gate:** full visit → completed, locked record, PDF prescription, lab result the patient is SMS'd about.
 
 ## Phase 3 — Billing, Reports, Chat (MVP complete)
+
 Invoices (auto-draft from visit + manual) · payments (partial) · void/refund · AR/EN PDF receipt ·
 reports (revenue, by-doctor, unpaid, lab) + CSV · shared clinic-inbox chat + document upload (R2,
 presigned) + real-time + PHI audit.
@@ -31,11 +35,13 @@ presigned) + real-time + PHI audit.
 reports exported, one chat with an uploaded lab report.
 
 ## Phase 4 — Post-MVP (queued, designed later)
+
 Online payments (gateway chosen then: Fawry/Vodafone Cash/Paymob/MyFatoora) · patient↔doctor direct
 chat · cross-branch analytics · Terraform + multi-server + Redis/BullMQ · pen test + ASVS L2 + real-data
 residency + insurance billing (if ever).
 
 ## MVP Acceptance Criteria (testable)
+
 Each maps to an automated test (see testing strategy).
 
 1. **Branch isolation**: two branches exist; branch A staff get 404/403 on branch B
@@ -53,6 +59,7 @@ Each maps to an automated test (see testing strategy).
 10. **OWASP ASVS L1** checklist complete; open items documented in threat model.
 
 ## Sequencing rationale
+
 - Foundations first: auth/RBAC/audit/branch-scoping are load-bearing; building features before them
   means rewriting them.
 - Appointments before clinical: the slot engine and notifications are the riskiest shared pieces;

@@ -71,8 +71,8 @@ flowchart LR
 
 ## Environments
 
-| Env | Purpose | Infra | Data |
-|-----|---------|-------|------|
-| dev | local | Docker Compose (api, web, postgres, minio) | seed/fake |
-| staging | pre-prod, one-click deploy | VPS #1, same compose | fake + restore drills |
-| prod | live | VPS #2, Caddy + auto-TLS | real (post go-live) |
+| Env     | Purpose                    | Infra                                      | Data                  |
+| ------- | -------------------------- | ------------------------------------------ | --------------------- |
+| dev     | local                      | Docker Compose (api, web, postgres, minio) | seed/fake             |
+| staging | pre-prod, one-click deploy | VPS #1, same compose                       | fake + restore drills |
+| prod    | live                       | VPS #2, Caddy + auto-TLS                   | real (post go-live)   |

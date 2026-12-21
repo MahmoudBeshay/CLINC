@@ -20,11 +20,13 @@ Actor abbreviations: **SA** Super Admin · **BA** Branch Admin · **DOC** Doctor
 ## W3 — Booking (REC or PAT)
 
 **Receptionist (phone walk-in):**
+
 1. REC opens doctor's calendar for the day/week → sees free slots.
 2. Creates appointment → patient gets confirmation (in-app + SMS).
 3. Walk-in with no slot: REC books the next open slot or checks in directly (walk-in flag).
 
 **Patient (portal, from phone):**
+
 1. PAT logs in with phone + SMS OTP.
 2. PAT picks branch → doctor → date (≤30 days) → available slot (live availability API).
 3. Books atomically → confirmation in-app + SMS.

@@ -10,7 +10,10 @@
 export class FailureRateLimiter {
   private buckets = new Map<string, { count: number; windowStart: number }>();
 
-  constructor(private readonly max: number, private readonly windowMs: number) {}
+  constructor(
+    private readonly max: number,
+    private readonly windowMs: number
+  ) {}
 
   private current(key: string): { count: number; windowStart: number } | undefined {
     const b = this.buckets.get(key);

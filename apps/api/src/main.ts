@@ -24,7 +24,9 @@ async function bootstrap(): Promise<void> {
       censor: '[REDACTED]',
     },
   });
-  app.use(pinoHttp({ logger: pinoLogger, autoLogging: { ignore: (req) => req.url === '/api/v1/health' } }));
+  app.use(
+    pinoHttp({ logger: pinoLogger, autoLogging: { ignore: (req) => req.url === '/api/v1/health' } })
+  );
 
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(
@@ -32,7 +34,7 @@ async function bootstrap(): Promise<void> {
       whitelist: true, // strip unknown keys
       forbidNonWhitelisted: true, // reject payloads with unknown keys
       transform: true,
-    }),
+    })
   );
   app.enableShutdownHooks();
 

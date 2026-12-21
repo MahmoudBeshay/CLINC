@@ -7,7 +7,10 @@ export default function StaffDashboardPage() {
   return (
     <main>
       <h2>{t('staffPortal')}</h2>
-      <p>Phase 0 gate view: branches, staff, doctors, schedules (admin CRUD lands with the admin increment).</p>
+      <p>
+        Phase 0 gate view: branches, staff, doctors, schedules (admin CRUD lands with the admin
+        increment).
+      </p>
     </main>
   );
 }

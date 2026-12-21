@@ -1,9 +1,4 @@
-import {
-  CanActivate,
-  ExecutionContext,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { StaffRole } from '@prisma/client';
@@ -22,7 +17,10 @@ export interface AccessClaims {
  */
 @Injectable()
 export class StaffJwtGuard implements CanActivate {
-  constructor(private readonly jwt: JwtService, private readonly config: ConfigService) {}
+  constructor(
+    private readonly jwt: JwtService,
+    private readonly config: ConfigService
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest();
@@ -49,7 +47,9 @@ export class StaffJwtGuard implements CanActivate {
   }
 
   private unauthorized() {
-    return new UnauthorizedException({ error: { code: 'unauthorized', message: 'Missing or invalid token' } });
+    return new UnauthorizedException({
+      error: { code: 'unauthorized', message: 'Missing or invalid token' },
+    });
   }
 }
 

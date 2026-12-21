@@ -27,7 +27,12 @@ export class AuthController {
   @Get('me')
   @UseGuards(StaffJwtGuard)
   me(@Req() req: { user?: { userId: string; role: string; branchIds: string[] } }) {
-    return { id: req.user!.userId, role: req.user!.role, branchIds: req.user!.branchIds, type: 'staff' };
+    return {
+      id: req.user!.userId,
+      role: req.user!.role,
+      branchIds: req.user!.branchIds,
+      type: 'staff',
+    };
   }
 
   @Post('totp/enable')
