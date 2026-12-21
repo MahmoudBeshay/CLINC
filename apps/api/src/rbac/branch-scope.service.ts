@@ -34,7 +34,7 @@ export class BranchScopeService {
   }
 
   /** Prisma `where` fragment restricting rows to the principal's branches. */
-  branchWhere(principal: StaffPrincipal): { branchId: string[] } | Record<string, never> {
-    return this.isUnscoped(principal) ? {} : { branchId: principal.branchIds };
+  branchWhere(principal: StaffPrincipal): { branchId: { in: string[] } } | Record<string, never> {
+    return this.isUnscoped(principal) ? {} : { branchId: { in: principal.branchIds } };
   }
 }
