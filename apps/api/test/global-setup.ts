@@ -22,30 +22,30 @@ const prismaCli = findPrismaCli(apiDir);
 
 /**
  * Prepares the test database (cms_test) before the suite:
- * 1. `prisma db push` — apply schema (fresh state, no migration history needed for tests)
- * 2. lockdown — enforce INSERT-only audit_log so tests exercise the real DB-level guarantee
+ * 1. db-setup reset — fresh cms_test + non-superuser app role cms_test_app
+ * 2. `prisma db push` — apply schema (as superuser; DDL only)
+ * 3. db-setup grants — DML on operational tables, INSERT/SELECT-only on audit_log
+ *    so tests exercise the real DB-level append-only guarantee
  */
 export async function setup(): Promise<void> {
   process.env.NODE_ENV = 'test';
   const env = {
     ...process.env,
     DATABASE_URL: 'postgresql://cms_app:cms_app@localhost:5432/cms_test?schema=public',
-    APP_DB_USER: 'cms_app',
   };
+  const setupScript = path.join(apiDir, 'test/db-setup.mjs');
 
+  await pExecFile(process.execPath, [setupScript, 'reset'], { env, timeout: 60_000 });
   await pExecFile(
     process.execPath,
-    [prismaCli, 'db', 'push', '--skip-generate', '--force-reset', '--accept-data-loss'],
+    [prismaCli, 'db', 'push', '--skip-generate', '--accept-data-loss'],
     {
       cwd: apiDir,
       env,
       timeout: 120_000,
     }
   );
-  await pExecFile(process.execPath, [path.join(apiDir, 'prisma/lockdown.mjs')], {
-    env,
-    timeout: 30_000,
-  });
+  await pExecFile(process.execPath, [setupScript, 'grants'], { env, timeout: 60_000 });
 }
 
 export async function teardown(): Promise<void> {

@@ -1,10 +1,10 @@
 import { Module } from '@nestjs/common';
-import { AuthModule } from '../auth/auth.module';
+import { RbacModule } from '../rbac/rbac.module';
 import { BranchesController } from './branches.controller';
 import { BranchesService } from './branches.service';
 
 @Module({
-  imports: [AuthModule], // JwtModule (via AuthModule) for StaffJwtGuard
+  imports: [RbacModule], // JwtModule + guards for StaffJwtGuard/RolesGuard
   controllers: [BranchesController],
   providers: [BranchesService],
 })

@@ -55,6 +55,8 @@ export class AuthService {
       this.loginLimiter.recordFailure(phone);
       await this.audit.append({
         action: 'auth.login.failed',
+        actorId: user?.id ?? null,
+        branchId: user ? (await this.firstBranchId(user.id)) : null,
         entityType: 'user',
         ip,
       });
@@ -71,6 +73,7 @@ export class AuthService {
         await this.audit.append({
           action: 'auth.login.totp_failed',
           actorId: user.id,
+          branchId: await this.firstBranchId(user.id),
           entityType: 'user',
           ip,
         });
@@ -90,6 +93,7 @@ export class AuthService {
       action: 'auth.login.success',
       actorId: user.id,
       actorRole: user.role ?? null,
+      branchId: branchIds[0] ?? null,
       entityType: 'user',
       entityId: user.id,
       ip,
@@ -184,6 +188,12 @@ export class AuthService {
   }
 
   // ---------- internals ----------
+
+  /** Branch attribution for audit rows (first assignment; null for unassigned users). */
+  private async firstBranchId(userId: string): Promise<string | null> {
+    const a = await this.prisma.staffAssignment.findFirst({ where: { userId } });
+    return a?.branchId ?? null;
+  }
 
   private async signAccessToken(
     userId: string,
