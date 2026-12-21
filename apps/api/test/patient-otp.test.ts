@@ -1,0 +1,162 @@
+import { beforeAll, afterAll, describe, it, expect } from 'vitest';
+import argon2 from 'argon2';
+import { INestApplication } from '@nestjs/common';
+import { createTestApp, request as Request } from './helpers/test-app';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { StaffRole } from '@prisma/client';
+import { NoneSmsSender } from '../src/notifications/sms.sender';
+
+/**
+ * Patient OTP auth (docs/01-prd.md F9, docs/03-workflows.md W3, T6/T8/T10):
+ * phone + 6-digit SMS OTP (hashed at rest, 5-min expiry, 5/min + 15/hour
+ * request limits), JWT pair with type:'patient', lazy identity creation,
+ * portal guards reject mismatched token types.
+ */
+const OTP_PHONE = '+201300000020';
+const RATE_PHONE = '+201300000022';
+const STAFF_PHONE = '+201300000021';
+const STAFF_PASSWORD = 'Otp-Test-Password-1!';
+
+describe('patient OTP auth', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let patientAccess: string;
+
+  beforeAll(async () => {
+    ({ app, prisma } = await createTestApp());
+    await app.listen(0);
+    // A staff account whose phone must be rejected by patient OTP login.
+    await prisma.user.create({
+      data: {
+        fullName: 'Staff',
+        phone: STAFF_PHONE,
+        passwordHash: await argon2.hash(STAFF_PASSWORD),
+        role: StaffRole.RECEPTIONIST,
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const requestOtp = (phone: string) =>
+    Request(app.getHttpServer()).post('/api/v1/auth/patient/otp/request').send({ phone });
+  const verifyOtp = (phone: string, code: string, fullNameAr?: string) =>
+    Request(app.getHttpServer())
+      .post('/api/v1/auth/patient/otp/verify')
+      .send(fullNameAr ? { phone, code, fullNameAr } : { phone, code });
+
+  const latestCode = async (): Promise<string> => {
+    // The none provider records what the patient "received"; the last message
+    // carries the newest code. (Codes are hashed at rest — never read from DB.)
+    const last = NoneSmsSender.outbox[NoneSmsSender.outbox.length - 1];
+    const m = last?.text.match(/(\d{6})/);
+    if (!m) throw new Error('no 6-digit code in outbox: ' + JSON.stringify(last));
+    return m[1];
+  };
+
+  it('happy path: request -> code via SMS outbox -> verify -> patient JWT + profile', async () => {
+    NoneSmsSender.outbox.length = 0;
+    const req = await requestOtp(OTP_PHONE);
+    expect(req.status).toBe(200);
+
+    const code = await latestCode();
+    const ver = await verifyOtp(OTP_PHONE, code, 'مريض تجريبي');
+    expect(ver.status).toBe(201);
+    expect(ver.body.data.access).toBeTruthy();
+    expect(ver.body.data.refresh).toBeTruthy();
+    patientAccess = ver.body.data.access;
+
+    const me = await Request(app.getHttpServer()).get('/api/v1/me/patient').set('Authorization', `Bearer ${patientAccess}`);
+    expect(me.status).toBe(200);
+    expect(me.body.data.fullNameAr).toBe('مريض تجريبي');
+    expect(me.body.data.mobile).toBe(OTP_PHONE);
+
+    // Hashed at rest: the DB stores only the sha256 of the code.
+    const row = await prisma.otpCode.findFirst({ where: { phone: OTP_PHONE } });
+    expect(row).toBeTruthy();
+    expect(row!.codeHash).not.toContain(code);
+  });
+
+  it('a staff phone is rejected by patient OTP verify (400 not_a_patient)', async () => {
+    NoneSmsSender.outbox.length = 0;
+    await requestOtp(STAFF_PHONE);
+    const res = await verifyOtp(STAFF_PHONE, await latestCode());
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('not_a_patient');
+  });
+
+  it('6th OTP request within a minute is rate limited (5/min)', async () => {
+    NoneSmsSender.outbox.length = 0;
+    for (let i = 0; i < 5; i++) {
+      const r = await requestOtp(RATE_PHONE);
+      expect(r.status).toBe(200);
+    }
+    const sixth = await requestOtp(RATE_PHONE);
+    expect(sixth.status).toBe(429);
+    expect(sixth.body.error.code).toBe('otp_rate_limited');
+  });
+
+  it('a consumed code cannot be verified twice', async () => {
+    NoneSmsSender.outbox.length = 0;
+    await requestOtp(OTP_PHONE);
+    const code = await latestCode();
+    const first = await verifyOtp(OTP_PHONE, code);
+    expect(first.status).toBe(201);
+    const second = await verifyOtp(OTP_PHONE, code);
+    expect(second.status).toBe(401);
+    expect(second.body.error.code).toBe('otp_invalid');
+  });
+
+  it('5 failed attempts poison the code: the 6th (correct) code is rejected', async () => {
+    NoneSmsSender.outbox.length = 0;
+    await requestOtp(OTP_PHONE);
+    const code = await latestCode();
+    for (let i = 0; i < 5; i++) {
+      const wrong = await verifyOtp(OTP_PHONE, code === '000000' ? '000001' : '000000');
+      expect(wrong.status).toBe(401);
+    }
+    const correct = await verifyOtp(OTP_PHONE, code);
+    expect(correct.status).toBe(401);
+    expect(correct.body.error.code).toBe('otp_invalid');
+  });
+
+  it('a staff token is rejected on patient endpoints (type claim)', async () => {
+    const staff = await prisma.user.findUnique({ where: { phone: STAFF_PHONE } });
+    const login = await Request(app.getHttpServer())
+      .post('/api/v1/auth/staff/login')
+      .send({ phone: STAFF_PHONE, password: STAFF_PASSWORD });
+    expect(login.status).toBe(201);
+    const res = await Request(app.getHttpServer())
+      .get('/api/v1/me/patient')
+      .set('Authorization', `Bearer ${login.body.accessToken}`);
+    expect(res.status).toBe(401);
+    void staff;
+  });
+
+  it('a patient token is rejected on staff-guarded endpoints (type claim)', async () => {
+    const res = await Request(app.getHttpServer())
+      .get('/api/v1/admin/branches')
+      .set('Authorization', `Bearer ${patientAccess}`);
+    expect(res.status).toBe(401);
+  });
+
+  it('each OTP request is audited with the requesting phone (forensics for OTP spam)', async () => {
+    const before = await prisma.auditLog.count({ where: { action: 'patient_otp_login.request' } });
+    const res = await requestOtp(OTP_PHONE);
+    expect(res.status).toBe(200);
+    const rows = await prisma.auditLog.findMany({ where: { action: 'patient_otp_login.request' } });
+    expect(rows.length).toBe(before + 1);
+    expect(rows[rows.length - 1].after).toMatchObject({ phone: OTP_PHONE });
+  });
+
+  it('a failed OTP verify is audited with the phone (attacker identity when no user exists)', async () => {
+    const before = await prisma.auditLog.count({ where: { action: 'patient_otp_login.failed' } });
+    const res = await verifyOtp(OTP_PHONE, '000000');
+    expect(res.status).toBe(401);
+    const rows = await prisma.auditLog.findMany({ where: { action: 'patient_otp_login.failed' } });
+    expect(rows.length).toBe(before + 1);
+    expect(rows[rows.length - 1].after).toMatchObject({ phone: OTP_PHONE });
+  });
+});

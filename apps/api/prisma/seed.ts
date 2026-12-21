@@ -136,6 +136,27 @@ async function main() {
     console.log(`seeded doctor ${doctor.id} at ${d.branch}`);
   }
 
+  // Dev patient (OTP login: +201002000001 — code comes from the SMS provider's outbox in dev).
+  const devPatientPhone = '+201002000001';
+  const existingPatient = await prisma.patient.findUnique({ where: { mobile: devPatientPhone } });
+  if (!existingPatient) {
+    const patientUser = await prisma.user.create({
+      data: { fullName: 'Dev Patient', phone: devPatientPhone, isPatientAccount: true },
+    });
+    await prisma.patient.create({
+      data: {
+        userId: patientUser.id,
+        fullNameAr: 'مريض تجريبي',
+        fullNameEn: 'Dev Patient',
+        mobile: devPatientPhone,
+        gender: 'male',
+        dob: new Date('1990-01-15'),
+        bloodType: 'A+',
+      },
+    });
+    console.log(`seeded dev patient ${devPatientPhone}`);
+  }
+
   console.log('seed complete (dev-only synthetic data)');
 }
 

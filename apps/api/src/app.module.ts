@@ -8,6 +8,11 @@ import { RbacModule } from './rbac/rbac.module';
 import { BranchesModule } from './branches/branches.module';
 import { StaffModule } from './staff/staff.module';
 import { DoctorsModule } from './doctors/doctors.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { PatientsModule } from './patients/patients.module';
+import { AppointmentsModule } from './appointments/appointments.module';
+import { JobsModule } from './jobs/jobs.module';
+import { CatalogModule } from './catalog/catalog.module';
 
 @Module({
   imports: [
@@ -22,6 +27,11 @@ import { DoctorsModule } from './doctors/doctors.module';
     BranchesModule,
     StaffModule,
     DoctorsModule,
+    NotificationsModule,
+    PatientsModule,
+    AppointmentsModule,
+    JobsModule,
+    CatalogModule,
   ],
 })
 export class AppModule {}

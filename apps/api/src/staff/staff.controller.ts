@@ -17,14 +17,14 @@ export class StaffController {
   constructor(private readonly staff: StaffService) {}
 
   @Get()
-  async list(@Req() req: { user: { userId: string; role: StaffRole; branchIds: string[] } }) {
+  async list(@Req() req: { user: { type: 'staff'; userId: string; role: StaffRole; branchIds: string[] } }) {
     return { data: await this.staff.list(req.user) };
   }
 
   @Post()
   async create(
     @Body() dto: CreateStaffDto,
-    @Req() req: { user: { userId: string; role: StaffRole; branchIds: string[] } },
+    @Req() req: { user: { type: 'staff'; userId: string; role: StaffRole; branchIds: string[] } },
   ) {
     return { data: await this.staff.create(req.user, dto) };
   }
@@ -33,7 +33,7 @@ export class StaffController {
   async update(
     @Param('userId') userId: string,
     @Body() dto: UpdateStaffDto,
-    @Req() req: { user: { userId: string; role: StaffRole; branchIds: string[] } },
+    @Req() req: { user: { type: 'staff'; userId: string; role: StaffRole; branchIds: string[] } },
   ) {
     return { data: await this.staff.update(req.user, userId, dto) };
   }

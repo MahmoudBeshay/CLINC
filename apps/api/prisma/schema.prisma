@@ -22,6 +22,8 @@ model Branch {
   staffAssignments StaffAssignment[]
   doctorBranches   DoctorBranch[]
   schedules        DoctorSchedule[]
+  appointments     Appointment[]
+  patients         Patient[]
   auditLogs        AuditLog[]
   @@map("branch")
 }
@@ -42,6 +44,7 @@ model User {
   phone         String?    @unique
   passwordHash  String?
   role          StaffRole?
+  isPatientAccount Boolean @default(false)
   totpSecret    String?
   totpEnabled   Boolean    @default(false)
   active        Boolean    @default(true)
@@ -50,11 +53,43 @@ model User {
 
   staffAssignments StaffAssignment[]
   doctorProfile    Doctor?
+  patient          Patient?
   refreshTokens    RefreshToken[]
+  notifications    Notification[]
   auditLogs        AuditLog[]
 
   @@index([role])
   @@map("user")
+}
+
+// ---------- Patients (global — no branch_id; ADR-0003) ----------
+
+model Patient {
+  id               String    @id @default(uuid())
+  userId           String?   @unique
+  fullNameAr       String
+  fullNameEn       String?
+  dob              DateTime? @db.Date
+  gender           String?
+  mobile           String    @unique
+  nationalId       String?
+  address          String?
+  bloodType        String?
+  allergies        String?
+  notes            String?
+  active           Boolean   @default(true)
+  deactivatedAt    DateTime?
+  createdByBranchId String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user           User?           @relation(fields: [userId], references: [id])
+  createdBranch  Branch?         @relation(fields: [createdByBranchId], references: [id], onDelete: SetNull)
+  appointments   Appointment[]
+  notifications  Notification[]
+
+  @@index([fullNameAr])
+  @@map("patient")
 }
 
 model StaffAssignment {
@@ -82,6 +117,7 @@ model Doctor {
   user        User             @relation(fields: [userId], references: [id])
   branches    DoctorBranch[]
   schedules   DoctorSchedule[]
+  appointments Appointment[]
   @@map("doctor")
 }
 
@@ -134,6 +170,128 @@ model RefreshToken {
   @@index([userId])
   @@index([familyId])
   @@map("refresh_token")
+}
+
+// ---------- OTP (patient login; codes stored hashed — T8) ----------
+
+enum OtpPurpose {
+  login
+}
+
+model OtpCode {
+  id         String     @id @default(uuid())
+  phone      String
+  codeHash   String     @unique
+  purpose    OtpPurpose @default(login)
+  expiresAt  DateTime
+  attempts   Int        @default(0)
+  consumedAt DateTime?
+  createdAt  DateTime   @default(now())
+
+  @@index([phone])
+  @@map("otp_code")
+}
+
+// ---------- Scheduling (Phase 1) ----------
+// Concurrency guarantee (docs/05-data-model.md): unique PARTIAL index
+// appointment(doctor_id, slot_start) WHERE status IN ('SCHEDULED','CHECKED_IN')
+// — Prisma cannot express partial indexes; it is created in the phase-1
+// migration SQL and mirrored in test/db-setup.mjs (extra-ddl phase).
+
+enum AppointmentStatus {
+  SCHEDULED
+  CHECKED_IN
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum AppointmentSource {
+  RECEPTION
+  PATIENT
+  WALK_IN
+}
+
+model Appointment {
+  id           String            @id @default(uuid())
+  branchId     String
+  patientId    String
+  doctorId     String
+  slotStart    DateTime
+  slotMinutes  Int
+  status       AppointmentStatus @default(SCHEDULED)
+  source       AppointmentSource
+  cancelReason String?
+  cancelBy     String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  branch Branch  @relation(fields: [branchId], references: [id])
+  patient Patient @relation(fields: [patientId], references: [id])
+  doctor Doctor  @relation(fields: [doctorId], references: [id])
+
+  @@index([branchId, slotStart])
+  @@index([patientId])
+  @@index([doctorId, slotStart])
+  @@map("appointment")
+}
+
+// ---------- Jobs (ADR-0006: Postgres-backed queue, no Redis) ----------
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+}
+
+model Job {
+  id        String    @id @default(uuid())
+  type      String
+  payload   Json
+  status    JobStatus @default(QUEUED)
+  attempts  Int       @default(0)
+  lockedBy  String?
+  runAfter  DateTime
+  lastError String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([status, runAfter])
+  @@map("job")
+}
+
+// ---------- Notifications (in-app + SMS, best-effort) ----------
+
+enum NotificationChannel {
+  in_app
+  sms
+}
+
+enum NotificationStatus {
+  pending
+  sent
+  failed
+}
+
+model Notification {
+  id        String              @id @default(uuid())
+  userId    String
+  patientId String?
+  channel   NotificationChannel
+  type      String
+  payload   Json
+  status    NotificationStatus  @default(pending)
+  attempts  Int                 @default(0)
+  lastError String?
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  patient Patient? @relation(fields: [patientId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@map("notification")
 }
 
 // ---------- Audit (append-only; app DB role gets INSERT only) ----------

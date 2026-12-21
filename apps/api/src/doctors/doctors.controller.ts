@@ -18,7 +18,7 @@ export class DoctorsController {
 
   @Get()
   @Roles(StaffRole.SUPER_ADMIN, StaffRole.BRANCH_ADMIN)
-  async list(@Req() req: { user: { userId: string; role: StaffRole; branchIds: string[] } }) {
+  async list(@Req() req: { user: { type: 'staff'; userId: string; role: StaffRole; branchIds: string[] } }) {
     return { data: await this.doctors.list(req.user) };
   }
 
@@ -26,7 +26,7 @@ export class DoctorsController {
   @Roles(StaffRole.SUPER_ADMIN, StaffRole.BRANCH_ADMIN)
   async create(
     @Body() dto: CreateDoctorDto,
-    @Req() req: { user: { userId: string; role: StaffRole; branchIds: string[] } },
+    @Req() req: { user: { type: 'staff'; userId: string; role: StaffRole; branchIds: string[] } },
   ) {
     return { data: await this.doctors.create(req.user, dto) };
   }
@@ -42,7 +42,7 @@ export class DoctorsController {
   async addSchedule(
     @Param('doctorUserId') doctorUserId: string,
     @Body() dto: CreateScheduleDto,
-    @Req() req: { user: { userId: string; role: StaffRole; branchIds: string[] } },
+    @Req() req: { user: { type: 'staff'; userId: string; role: StaffRole; branchIds: string[] } },
   ) {
     return { data: await this.doctors.addSchedule(req.user, doctorUserId, dto) };
   }
