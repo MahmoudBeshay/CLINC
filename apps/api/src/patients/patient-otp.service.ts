@@ -63,7 +63,13 @@ export class PatientOtpService {
     }
     this.limiter.record(phone);
 
-    const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+    // Dev convenience only: a fixed, known code when DEV_OTP is set AND we are
+    // not in production. Production OTPs are always random (no logs, no outbox).
+    const devOtp = this.config.get<string>('DEV_OTP');
+    const code =
+      devOtp && this.config.get<string>('NODE_ENV') !== 'production' && /^\d{6}$/.test(devOtp)
+        ? devOtp
+        : crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
     await this.prisma.otpCode.create({
       data: {
         phone,

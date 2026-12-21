@@ -87,7 +87,7 @@ export default function PatientLoginPage() {
 
       {error && <p style={{ color: 'crimson', fontSize: 13 }}>{error}</p>}
       <p style={{ fontSize: 12, opacity: 0.7 }}>
-        Dev: the code appears in the api log / NoneSmsSender outbox (no real SMS in dev).
+        Dev: use the DEV_OTP code from .env (123456 by default) — no real SMS in dev.
       </p>
     </div>
   );
