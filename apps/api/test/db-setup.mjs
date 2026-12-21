@@ -52,6 +52,20 @@ try {
     await admin.query(`CREATE DATABASE ${TEST_DB} OWNER cms_app`);
     await admin.query(`GRANT CONNECT ON DATABASE ${TEST_DB} TO ${TEST_ROLE}`);
     console.log(`test db reset: ${TEST_DB} + role ${TEST_ROLE} (non-superuser)`);
+  } else if (phase === 'extra-ddl') {
+    // DDL that Prisma cannot express — mirrored from the phase-1 migration so
+    // the test DB matches prod (`migrate deploy` path).
+    const db = new Client({
+      connectionString: `postgresql://cms_app:cms_app@localhost:5432/${TEST_DB}`,
+    });
+    await db.connect();
+    await db.query(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "appointment_slot_claim"
+         ON "appointment"("doctorId", "slotStart")
+         WHERE "status" IN ('SCHEDULED', 'CHECKED_IN')`
+    );
+    await db.end();
+    console.log('extra-ddl applied: appointment_slot_claim partial unique index');
   } else if (phase === 'grants') {
     const db = new Client({
       connectionString: `postgresql://cms_app:cms_app@localhost:5432/${TEST_DB}`,
@@ -66,7 +80,7 @@ try {
     await db.end();
     console.log(`grants applied: ${TEST_ROLE} has DML on operational tables, INSERT/SELECT on audit_log`);
   } else {
-    console.error(`unknown phase: ${phase} (expected reset|grants)`);
+    console.error(`unknown phase: ${phase} (expected reset|extra-ddl|grants)`);
     process.exit(1);
   }
 } finally {
