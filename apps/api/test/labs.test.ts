@@ -384,3 +384,251 @@ describe('lab orders from a visit', () => {
     expect(res.body.error.code).toBe('visit_not_found');
   });
 });
+
+/**
+ * Lab work queue + result entry + patient notification (Phase 2, Task 8;
+ * docs/01-prd.md F6, F10):
+ * - GET /labs/queue?status=ordered|result_ready — SA and DOC see ALL branches,
+ *   BA/REC see only their branch (brief's role list); ordered by createdAt asc.
+ * - POST /labs/orders/{id}/result { valueNumeric?, valueText? } -> 201.
+ *   Check order: 404 lab_order_not_found (unknown OR branch-invisible) ->
+ *   409 lab_result_exists (order not ORDERED) -> 422 lab_result_type_mismatch
+ *   (field matching test.resultType is required).
+ * - Entry notifies the patient's portal user (patient.userId) with type
+ *   'lab_result' (in_app + sms rows); a patient without a portal account gets
+ *   zero notification rows. Audited lab.result_entered (patient id only —
+ *   never the clinical values).
+ */
+describe('lab work queue + result entry (Task 8)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  const tokens: Record<string, string> = {};
+  let phoneSeq = 730_000;
+  const BR_A = 'l8-branch-a';
+  const BR_B = 'l8-branch-b';
+  const U = {
+    sa: 'l8-user-sa',
+    baA: 'l8-user-ba-a',
+    baB: 'l8-user-ba-b',
+    recA: 'l8-user-rec-a',
+    recB: 'l8-user-rec-b',
+    docA: 'l8-user-doc-a',
+    docB: 'l8-user-doc-b',
+  };
+  const PORTAL_USER = 'l8-user-patient-portal';
+  const PORTAL_PHONE = '+201080080081';
+  const PATIENT_PORTAL = 'l8-patient-portal';
+  const PATIENT_NO_PORTAL = 'l8-patient-nop';
+  const T_NUM = 'l8-test-numeric';
+  const T_TEXT = 'l8-test-text';
+  let visitA = '';
+  let visitB = '';
+  let orderA = ''; // branch A, NUMERIC, patient WITH portal account
+  let orderA2 = ''; // branch A, NUMERIC (mismatch fixture), portal patient
+  let orderB = ''; // branch B, TEXT, patient WITHOUT portal account
+
+  const staff = async (id: string, role: StaffRole, branchId?: string) => {
+    const phone = `+2018${phoneSeq++}`;
+    await prisma.user.create({
+      data: { id, fullName: id, phone, passwordHash: await argon2.hash(PASSWORD), role },
+    });
+    if (branchId) await prisma.staffAssignment.create({ data: { userId: id, branchId } });
+    const res = await Request(app.getHttpServer())
+      .post('/api/v1/auth/staff/login')
+      .send({ phone, password: PASSWORD });
+    tokens[id] = res.body.accessToken;
+  };
+
+  const postVisit = (token: string, body: Record<string, unknown>) =>
+    Request(app.getHttpServer())
+      .post('/api/v1/visits')
+      .set('Authorization', `Bearer ${token}`)
+      .send(body);
+
+  const postOrder = (token: string, body: Record<string, unknown>) =>
+    Request(app.getHttpServer())
+      .post('/api/v1/labs/orders')
+      .set('Authorization', `Bearer ${token}`)
+      .send(body);
+
+  const queue = (token: string, status: string) =>
+    Request(app.getHttpServer())
+      .get(`/api/v1/labs/queue?status=${status}`)
+      .set('Authorization', `Bearer ${token}`);
+
+  const enterResult = (token: string, orderId: string, body: Record<string, unknown>) =>
+    Request(app.getHttpServer())
+      .post(`/api/v1/labs/orders/${orderId}/result`)
+      .set('Authorization', `Bearer ${token}`)
+      .send(body);
+
+  beforeAll(async () => {
+    ({ app, prisma } = await createTestApp());
+    await app.listen(0);
+    await prisma.branch.create({ data: { id: BR_A, name: 'L8 A' } });
+    await prisma.branch.create({ data: { id: BR_B, name: 'L8 B' } });
+    await staff(U.sa, StaffRole.SUPER_ADMIN);
+    await staff(U.baA, StaffRole.BRANCH_ADMIN, BR_A);
+    await staff(U.baB, StaffRole.BRANCH_ADMIN, BR_B);
+    await staff(U.recA, StaffRole.RECEPTIONIST, BR_A);
+    await staff(U.recB, StaffRole.RECEPTIONIST, BR_B);
+    await staff(U.docA, StaffRole.DOCTOR, BR_A);
+    await staff(U.docB, StaffRole.DOCTOR, BR_B);
+    await prisma.doctor.create({ data: { id: 'l8-doc-a', userId: U.docA, slotMinutes: 15 } });
+    await prisma.doctor.create({ data: { id: 'l8-doc-b', userId: U.docB, slotMinutes: 15 } });
+    // Patient WITH a portal account: user row isPatientAccount:true, phone = patient.mobile.
+    await prisma.user.create({
+      data: { id: PORTAL_USER, fullName: 'مستخدم البوابة', phone: PORTAL_PHONE, isPatientAccount: true },
+    });
+    await prisma.patient.create({
+      data: { id: PATIENT_PORTAL, userId: PORTAL_USER, fullNameAr: 'مرضى البوابة', mobile: PORTAL_PHONE },
+    });
+    // Patient WITHOUT a portal account (no user row).
+    await prisma.patient.create({
+      data: { id: PATIENT_NO_PORTAL, fullNameAr: 'مرضى بدون بوابة', mobile: '+201080080082' },
+    });
+    await prisma.labTest.create({
+      data: { id: T_NUM, nameAr: 'هيموغلوبين', nameEn: 'l8-hemoglobin', price: 90, resultType: 'NUMERIC', unit: 'g/dL' },
+    });
+    await prisma.labTest.create({
+      data: { id: T_TEXT, nameAr: 'مظهر عام', nameEn: 'l8-general-appearance', price: 10, resultType: 'TEXT' },
+    });
+
+    const va = await postVisit(tokens[U.recA], { patientId: PATIENT_PORTAL, doctorId: U.docA, branchId: BR_A });
+    expect(va.status).toBe(201);
+    visitA = va.body.data.id;
+    const vb = await postVisit(tokens[U.recB], { patientId: PATIENT_NO_PORTAL, doctorId: U.docB, branchId: BR_B });
+    expect(vb.status).toBe(201);
+    visitB = vb.body.data.id;
+
+    const oa = await postOrder(tokens[U.docA], { visitId: visitA, labTestId: T_NUM });
+    expect(oa.status).toBe(201);
+    orderA = oa.body.data.id;
+    const oa2 = await postOrder(tokens[U.docA], { visitId: visitA, labTestId: T_NUM });
+    expect(oa2.status).toBe(201);
+    orderA2 = oa2.body.data.id;
+    const ob = await postOrder(tokens[U.docB], { visitId: visitB, labTestId: T_TEXT });
+    expect(ob.status).toBe(201);
+    orderB = ob.body.data.id;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('queue: BA-A sees only branch-A ORDERED labs (test + patientName); branch B invisible; createdAt order', async () => {
+    const res = await queue(tokens[U.baA], 'ordered');
+    expect(res.status).toBe(200);
+    const ids = res.body.data.map((o: { id: string }) => o.id);
+    expect(ids).toContain(orderA);
+    expect(ids).toContain(orderA2);
+    expect(ids).not.toContain(orderB);
+    expect(ids.indexOf(orderA)).toBeLessThan(ids.indexOf(orderA2)); // oldest first
+
+    const dto = res.body.data.find((o: { id: string }) => o.id === orderA)!;
+    expect(dto.test).toMatchObject({
+      id: T_NUM,
+      nameEn: 'l8-hemoglobin',
+      price: '90.00',
+      resultType: 'NUMERIC',
+      unit: 'g/dL',
+    });
+    expect(typeof dto.test.price).toBe('string');
+    expect(dto.patientName).toBe('مرضى البوابة');
+    expect(dto.result).toBeNull();
+  });
+
+  it('queue: REC is branch-scoped too; SA and DOC see all branches', async () => {
+    const byRec = await queue(tokens[U.recA], 'ordered');
+    expect(byRec.status).toBe(200);
+    const recIds = byRec.body.data.map((o: { id: string }) => o.id);
+    expect(recIds).toContain(orderA);
+    expect(recIds).not.toContain(orderB);
+
+    const bySa = await queue(tokens[U.sa], 'ordered');
+    expect(bySa.status).toBe(200);
+    const saIds = bySa.body.data.map((o: { id: string }) => o.id);
+    expect(saIds).toContain(orderA);
+    expect(saIds).toContain(orderB);
+
+    const byDoc = await queue(tokens[U.docA], 'ordered');
+    expect(byDoc.status).toBe(200);
+    // DOC sees all branches (brief's role list: DOC all).
+    expect(byDoc.body.data.map((o: { id: string }) => o.id)).toContain(orderB);
+  });
+
+  it('entry: REC of another branch gets 404 (branch-invisible = not found)', async () => {
+    const res = await enterResult(tokens[U.recB], orderA, { valueNumeric: 1 });
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('lab_order_not_found');
+    expect(await prisma.labResult.count({ where: { labOrderId: orderA } })).toBe(0);
+  });
+
+  it('entry: type mismatch (valueText on a NUMERIC test) -> 422 lab_result_type_mismatch, nothing written', async () => {
+    const res = await enterResult(tokens[U.baA], orderA, { valueText: 'not a number' });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('lab_result_type_mismatch');
+    const row = await prisma.labOrder.findUnique({ where: { id: orderA } });
+    expect(row!.status).toBe('ORDERED');
+    expect(await prisma.labResult.count({ where: { labOrderId: orderA } })).toBe(0);
+  });
+
+  it('entry: numeric on NUMERIC -> 201, LabResult row, order RESULT_READY, patient notified, audited', async () => {
+    const res = await enterResult(tokens[U.baA], orderA, { valueNumeric: 12.5 });
+    expect(res.status).toBe(201);
+    const dto = res.body.data;
+    expect(dto.status).toBe('RESULT_READY');
+    expect(dto.result).toMatchObject({
+      valueNumeric: '12.50',
+      valueText: null,
+      enteredBy: U.baA,
+      source: 'INTERNAL',
+    });
+    expect(typeof dto.result.valueNumeric).toBe('string');
+    expect(dto.result.enteredAt).toBeTruthy();
+
+    const row = await prisma.labOrder.findUnique({ where: { id: orderA } });
+    expect(row!.status).toBe('RESULT_READY');
+    const resultRow = await prisma.labResult.findUnique({ where: { labOrderId: orderA } });
+    expect(resultRow!.valueText).toBeNull();
+    expect(resultRow!.source).toBe('INTERNAL');
+
+    // Notification: in_app + sms rows for the patient's portal user, type lab_result.
+    const ntfy = await prisma.notification.findMany({ where: { userId: PORTAL_USER, type: 'lab_result' } });
+    expect(ntfy.map((r) => r.channel).sort()).toEqual(['in_app', 'sms']);
+    expect(ntfy[0].payload).toMatchObject({ labOrderId: orderA, testNameEn: 'l8-hemoglobin', unit: 'g/dL' });
+
+    // Audit: lab.result_entered, patient id allowed in `after`, no clinical values.
+    const audit = await prisma.auditLog.findFirst({ where: { action: 'lab.result_entered', entityId: orderA } });
+    expect(audit).toBeTruthy();
+    expect(audit!.actorId).toBe(U.baA);
+    expect(audit!.branchId).toBe(BR_A);
+    expect(audit!.after).toMatchObject({ patientId: PATIENT_PORTAL });
+
+    // The queue reflects the new state.
+    const ready = await queue(tokens[U.baA], 'result_ready');
+    expect(ready.body.data.map((o: { id: string }) => o.id)).toContain(orderA);
+    const still = await queue(tokens[U.baA], 'ordered');
+    expect(still.body.data.map((o: { id: string }) => o.id)).not.toContain(orderA);
+  });
+
+  it('entry: second entry on the same order -> 409 lab_result_exists', async () => {
+    const res = await enterResult(tokens[U.sa], orderA, { valueNumeric: 99 });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('lab_result_exists');
+    expect(await prisma.labResult.count({ where: { labOrderId: orderA } })).toBe(1);
+  });
+
+  it('entry: TEXT on a TEXT test by BA-B -> 201; no portal account -> zero notification rows', async () => {
+    const before = await prisma.notification.count({ where: { type: 'lab_result' } });
+    const res = await enterResult(tokens[U.baB], orderB, { valueText: 'مظهر عام: طبيعي' });
+    expect(res.status).toBe(201);
+    expect(res.body.data.status).toBe('RESULT_READY');
+    expect(res.body.data.result).toMatchObject({ valueNumeric: null, valueText: 'مظهر عام: طبيعي' });
+    const row = await prisma.labOrder.findUnique({ where: { id: orderB } });
+    expect(row!.status).toBe('RESULT_READY');
+    expect(await prisma.notification.count({ where: { type: 'lab_result' } })).toBe(before);
+    // The branch-a portal patient must not be spammed by a branch-b entry either.
+    expect(await prisma.notification.count({ where: { userId: PORTAL_USER, type: 'lab_result' } })).toBe(2);
+  });
+});
