@@ -265,3 +265,258 @@ describe('open visits: check-in + walk-in', () => {
     expect(cross.body.error.code).toBe('visit_not_found');
   });
 });
+
+/**
+ * Visit content (Phase 2, Task 3): vitals / notes / diagnoses on IN_PROGRESS visits.
+ * Guard order for every mutation: visit exists (404 visit_not_found) -> status
+ * COMPLETED (409 visit_completed) -> role: SUPER_ADMIN passes, DOCTOR only for
+ * their own visits (else 403 visit_foreign), BA/REC 403 forbidden.
+ * Adding a primary diagnosis demotes the existing primary in one transaction.
+ * Vitals are range-validated (400); audit rows per action, content in `after`.
+ */
+describe('visit content: vitals, notes, diagnoses (in_progress only)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  const tokens: Record<string, string> = {};
+  let phoneSeq = 800_000;
+  const BR_A = 'vc-branch-a';
+  const U = {
+    sa: 'vc-user-sa',
+    baA: 'vc-user-ba-a',
+    docA1: 'vc-user-doc-a1',
+    docA2: 'vc-user-doc-a2',
+    recA: 'vc-user-rec-a',
+  };
+  const D = { a1: 'vc-doc-a1', a2: 'vc-doc-a2' };
+  const PATIENT_ID = 'vc-patient-1';
+  let visitId = '';
+  let completedVisitId = '';
+
+  const staff = async (id: string, role: StaffRole, branchId?: string) => {
+    const phone = `+2018${phoneSeq++}`;
+    await prisma.user.create({
+      data: { id, fullName: id, phone, passwordHash: await argon2.hash(PASSWORD), role },
+    });
+    if (branchId) await prisma.staffAssignment.create({ data: { userId: id, branchId } });
+    const res = await Request(app.getHttpServer())
+      .post('/api/v1/auth/staff/login')
+      .send({ phone, password: PASSWORD });
+    tokens[id] = res.body.accessToken;
+  };
+
+  const postVisit = (token: string, body: Record<string, unknown>) =>
+    Request(app.getHttpServer())
+      .post('/api/v1/visits')
+      .set('Authorization', `Bearer ${token}`)
+      .send(body);
+
+  const req = (
+    token: string,
+    method: 'patch' | 'post' | 'delete',
+    url: string,
+    body?: Record<string, unknown>
+  ) => {
+    const r = Request(app.getHttpServer())
+      [method](url)
+      .set('Authorization', `Bearer ${token}`);
+    return body ? r.send(body) : r;
+  };
+
+  const auditCount = (action: string, entityId: string) =>
+    prisma.auditLog.count({ where: { action, entityId } });
+
+  beforeAll(async () => {
+    ({ app, prisma } = await createTestApp());
+    await app.listen(0);
+    await prisma.branch.create({ data: { id: BR_A, name: 'VC A' } });
+    await staff(U.sa, StaffRole.SUPER_ADMIN);
+    await staff(U.baA, StaffRole.BRANCH_ADMIN, BR_A);
+    await staff(U.docA1, StaffRole.DOCTOR, BR_A);
+    await staff(U.docA2, StaffRole.DOCTOR, BR_A);
+    await staff(U.recA, StaffRole.RECEPTIONIST, BR_A);
+    await prisma.doctor.create({ data: { id: D.a1, userId: U.docA1, slotMinutes: 15 } });
+    await prisma.doctor.create({ data: { id: D.a2, userId: U.docA2, slotMinutes: 15 } });
+    await prisma.patient.create({
+      data: { id: PATIENT_ID, fullNameAr: 'محتوى', mobile: '+201098765432' },
+    });
+
+    // IN_PROGRESS visit owned by DOC-A1.
+    const v = await postVisit(tokens[U.recA], { patientId: PATIENT_ID, doctorId: U.docA1, branchId: BR_A });
+    expect(v.status).toBe(201);
+    visitId = v.body.data.id;
+
+    // COMPLETED visit owned by DOC-A2 (status forced via DB for this task's scope).
+    const c = await postVisit(tokens[U.sa], { patientId: PATIENT_ID, doctorId: U.docA2, branchId: BR_A });
+    expect(c.status).toBe(201);
+    completedVisitId = c.body.data.id;
+    await prisma.visit.update({
+      where: { id: completedVisitId },
+      data: { status: 'COMPLETED', completedAt: new Date() },
+    });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('own doctor: PATCH /visits/{id}/vitals 200, canonical keys stored, audited visit.vitals_updated', async () => {
+    const res = await req(tokens[U.docA1], 'patch', `/api/v1/visits/${visitId}/vitals`, {
+      temperatureC: 37.1,
+      bpSystolic: 120,
+      bpDiastolic: 80,
+      heartRate: 72,
+      weightKg: 70.5,
+      heightCm: 175,
+      spo2: 98,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.vitals).toEqual({
+      temperatureC: 37.1,
+      bpSystolic: 120,
+      bpDiastolic: 80,
+      heartRate: 72,
+      weightKg: 70.5,
+      heightCm: 175,
+      spo2: 98,
+    });
+    const row = await prisma.visit.findUnique({ where: { id: visitId } });
+    expect(row!.vitals).toMatchObject({ temperatureC: 37.1, bpSystolic: 120, spo2: 98 });
+    expect(await auditCount('visit.vitals_updated', visitId)).toBe(1);
+    const audit = await prisma.auditLog.findFirst({ where: { action: 'visit.vitals_updated', entityId: visitId } });
+    expect(audit!.after).toMatchObject({ temperatureC: 37.1 });
+    expect(audit!.actorId).toBe(U.docA1);
+  });
+
+  it('own doctor: POST /visits/{id}/notes 201 (type note), audited visit.note_added with body', async () => {
+    const res = await req(tokens[U.docA1], 'post', `/api/v1/visits/${visitId}/notes`, {
+      type: 'note',
+      body: 'Examination findings recorded',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data.type).toBe('NOTE');
+    expect(res.body.data.body).toBe('Examination findings recorded');
+    expect(res.body.data.authorId).toBe(U.docA1);
+    const row = await prisma.clinicalNote.findUnique({ where: { id: res.body.data.id } });
+    expect(row!.visitId).toBe(visitId);
+    expect(row!.patientId).toBe(PATIENT_ID);
+    expect(await auditCount('visit.note_added', visitId)).toBe(1);
+    const audit = await prisma.auditLog.findFirst({ where: { action: 'visit.note_added', entityId: visitId } });
+    expect(audit!.after).toMatchObject({ body: 'Examination findings recorded' });
+  });
+
+  it('own doctor: POST /visits/{id}/diagnoses 201; new primary demotes the old primary; audited', async () => {
+    const first = await req(tokens[U.docA1], 'post', `/api/v1/visits/${visitId}/diagnoses`, {
+      text: 'Acute bronchitis',
+      icd10Code: 'J20.9',
+      isPrimary: true,
+    });
+    expect(first.status).toBe(201);
+    expect(first.body.data.isPrimary).toBe(true);
+
+    const second = await req(tokens[U.docA1], 'post', `/api/v1/visits/${visitId}/diagnoses`, {
+      text: 'Cough',
+      isPrimary: true,
+    });
+    expect(second.status).toBe(201);
+
+    const all = await prisma.diagnosis.findMany({ where: { visitId } });
+    const byId = new Map(all.map((d) => [d.id, d]));
+    expect(byId.get(first.body.data.id)!.isPrimary).toBe(false); // demoted
+    expect(byId.get(second.body.data.id)!.isPrimary).toBe(true);
+    expect(all.filter((d) => d.isPrimary)).toHaveLength(1);
+    expect(await auditCount('visit.diagnosis_added', visitId)).toBe(2);
+    const audit = await prisma.auditLog.findFirst({ where: { action: 'visit.diagnosis_added', entityId: visitId } });
+    expect(audit!.after).toMatchObject({ text: 'Acute bronchitis', icd10Code: 'J20.9' });
+  });
+
+  it('own doctor: DELETE /visits/{id}/diagnoses/{did} 200, row gone, audited visit.diagnosis_removed', async () => {
+    const added = await req(tokens[U.docA1], 'post', `/api/v1/visits/${visitId}/diagnoses`, {
+      text: 'Secondary cough',
+    });
+    expect(added.status).toBe(201);
+    const res = await req(tokens[U.docA1], 'delete', `/api/v1/visits/${visitId}/diagnoses/${added.body.data.id}`);
+    expect(res.status).toBe(200);
+    expect(await prisma.diagnosis.count({ where: { id: added.body.data.id } })).toBe(0);
+    expect(await auditCount('visit.diagnosis_removed', visitId)).toBe(1);
+    const audit = await prisma.auditLog.findFirst({ where: { action: 'visit.diagnosis_removed', entityId: visitId } });
+    expect(audit!.before).toMatchObject({ text: 'Secondary cough' });
+  });
+
+  it('super admin: all four mutations pass (200/201)', async () => {
+    const v = await req(tokens[U.sa], 'patch', `/api/v1/visits/${visitId}/vitals`, { heartRate: 74 });
+    expect(v.status).toBe(200);
+    expect(v.body.data.vitals.heartRate).toBe(74);
+    const n = await req(tokens[U.sa], 'post', `/api/v1/visits/${visitId}/notes`, {
+      type: 'note',
+      body: 'SA note',
+    });
+    expect(n.status).toBe(201);
+    const d = await req(tokens[U.sa], 'post', `/api/v1/visits/${visitId}/diagnoses`, { text: 'SA dx' });
+    expect(d.status).toBe(201);
+    const del = await req(tokens[U.sa], 'delete', `/api/v1/visits/${visitId}/diagnoses/${d.body.data.id}`);
+    expect(del.status).toBe(200);
+  });
+
+  it('foreign doctor: all four mutations -> 403 visit_foreign', async () => {
+    const v = await req(tokens[U.docA2], 'patch', `/api/v1/visits/${visitId}/vitals`, { spo2: 99 });
+    expect(v.status).toBe(403);
+    expect(v.body.error.code).toBe('visit_foreign');
+    const n = await req(tokens[U.docA2], 'post', `/api/v1/visits/${visitId}/notes`, { type: 'note', body: 'x' });
+    expect(n.status).toBe(403);
+    expect(n.body.error.code).toBe('visit_foreign');
+    const d = await req(tokens[U.docA2], 'post', `/api/v1/visits/${visitId}/diagnoses`, { text: 'x' });
+    expect(d.status).toBe(403);
+    expect(d.body.error.code).toBe('visit_foreign');
+    const del = await req(tokens[U.docA2], 'delete', `/api/v1/visits/${visitId}/diagnoses/vc-nope`);
+    expect(del.status).toBe(403);
+    expect(del.body.error.code).toBe('visit_foreign');
+  });
+
+  it('BA and REC: all four mutations -> 403 forbidden', async () => {
+    for (const who of [U.baA, U.recA]) {
+      const v = await req(tokens[who], 'patch', `/api/v1/visits/${visitId}/vitals`, { spo2: 99 });
+      expect(v.status).toBe(403);
+      expect(v.body.error.code).toBe('forbidden');
+      const n = await req(tokens[who], 'post', `/api/v1/visits/${visitId}/notes`, { type: 'note', body: 'x' });
+      expect(n.status).toBe(403);
+      expect(n.body.error.code).toBe('forbidden');
+      const d = await req(tokens[who], 'post', `/api/v1/visits/${visitId}/diagnoses`, { text: 'x' });
+      expect(d.status).toBe(403);
+      expect(d.body.error.code).toBe('forbidden');
+      const del = await req(tokens[who], 'delete', `/api/v1/visits/${visitId}/diagnoses/vc-nope`);
+      expect(del.status).toBe(403);
+      expect(del.body.error.code).toBe('forbidden');
+    }
+  });
+
+  it('COMPLETED visit: all four mutations -> 409 visit_completed (status checked before role)', async () => {
+    // SA would otherwise pass the role check — proves the status check comes first.
+    const v = await req(tokens[U.sa], 'patch', `/api/v1/visits/${completedVisitId}/vitals`, { spo2: 99 });
+    expect(v.status).toBe(409);
+    expect(v.body.error.code).toBe('visit_completed');
+    const n = await req(tokens[U.sa], 'post', `/api/v1/visits/${completedVisitId}/notes`, { type: 'note', body: 'x' });
+    expect(n.status).toBe(409);
+    expect(n.body.error.code).toBe('visit_completed');
+    const d = await req(tokens[U.sa], 'post', `/api/v1/visits/${completedVisitId}/diagnoses`, { text: 'x' });
+    expect(d.status).toBe(409);
+    expect(d.body.error.code).toBe('visit_completed');
+    const del = await req(tokens[U.sa], 'delete', `/api/v1/visits/${completedVisitId}/diagnoses/vc-nope`);
+    expect(del.status).toBe(409);
+    expect(del.body.error.code).toBe('visit_completed');
+  });
+
+  it('unknown visit id -> 404 visit_not_found on the mutations', async () => {
+    const res = await req(tokens[U.sa], 'patch', '/api/v1/visits/vc-visit-missing/vitals', { spo2: 99 });
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('visit_not_found');
+  });
+
+  it('vitals validation: out-of-range value -> 400; empty object -> 400', async () => {
+    const bad = await req(tokens[U.docA1], 'patch', `/api/v1/visits/${visitId}/vitals`, {
+      temperatureC: -50,
+    });
+    expect(bad.status).toBe(400);
+    const empty = await req(tokens[U.docA1], 'patch', `/api/v1/visits/${visitId}/vitals`, {});
+    expect(empty.status).toBe(400);
+  });
+});
