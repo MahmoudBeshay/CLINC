@@ -1,4 +1,4 @@
-import { IsString } from 'class-validator';
+import { IsBoolean, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 
 /** Walk-in body (docs/06-api-design.md Phase 2): { patientId, doctorId, branchId }. */
 export class OpenWalkInVisitDto {
@@ -12,6 +12,79 @@ export class OpenWalkInVisitDto {
   /** Target branch of the new visit — validated against the caller's visible branches. */
   @IsString()
   branchId!: string;
+}
+
+/**
+ * Vitals patch body: all fields optional, range-checked (docs/06 Phase 2).
+ * An empty object is rejected by the service (vitals_empty).
+ */
+export class VitalsDto {
+  @IsOptional()
+  @IsNumber({ allowNaN: false })
+  @Min(25)
+  @Max(45)
+  temperatureC?: number;
+
+  @IsOptional()
+  @IsNumber({ allowNaN: false })
+  @Min(50)
+  @Max(300)
+  bpSystolic?: number;
+
+  @IsOptional()
+  @IsNumber({ allowNaN: false })
+  @Min(50)
+  @Max(300)
+  bpDiastolic?: number;
+
+  @IsOptional()
+  @IsNumber({ allowNaN: false })
+  @Min(20)
+  @Max(300)
+  heartRate?: number;
+
+  @IsOptional()
+  @IsNumber({ allowNaN: false })
+  @Min(1)
+  @Max(400)
+  weightKg?: number;
+
+  @IsOptional()
+  @IsNumber({ allowNaN: false })
+  @Min(30)
+  @Max(250)
+  heightCm?: number;
+
+  @IsOptional()
+  @IsNumber({ allowNaN: false })
+  @Min(50)
+  @Max(100)
+  spo2?: number;
+}
+
+/** Note body. Only `note` is handled in Task 3; `correction` arrives in Task 4. */
+export class AddNoteDto {
+  @IsIn(['note', 'correction'])
+  type!: 'note' | 'correction';
+
+  @IsString()
+  @IsNotEmpty()
+  body!: string;
+}
+
+/** Diagnosis body. Adding a primary demotes the current primary (same transaction). */
+export class AddDiagnosisDto {
+  @IsString()
+  @IsNotEmpty()
+  text!: string;
+
+  @IsOptional()
+  @IsString()
+  icd10Code?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isPrimary?: boolean;
 }
 
 /** Vitals as carried on the visit (all fields optional, numeric). */
