@@ -1,10 +1,10 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { StaffRole } from '@prisma/client';
 import { StaffJwtGuard } from '../auth/staff-jwt.guard';
 import { RolesGuard } from '../rbac/roles.guard';
 import { Roles } from '../rbac/roles.decorator';
 import { StaffPrincipal } from '../rbac/branch-scope.service';
-import { AddDiagnosisDto, AddNoteDto, OpenWalkInVisitDto, VitalsDto } from './visits.dto';
+import { AddCorrectionDto, AddDiagnosisDto, AddNoteDto, OpenWalkInVisitDto, VitalsDto } from './visits.dto';
 import { VisitsService } from './visits.service';
 
 /**
@@ -69,5 +69,22 @@ export class VisitsController {
   ) {
     await this.visits.removeDiagnosis(id, diagnosisId, req.user);
     return { data: null };
+  }
+
+  @Post(':id/complete')
+  @HttpCode(200)
+  @Roles(StaffRole.DOCTOR, StaffRole.SUPER_ADMIN)
+  async complete(@Param('id') id: string, @Req() req: { user: StaffPrincipal }) {
+    return { data: await this.visits.complete(id, req.user) };
+  }
+
+  @Post(':id/corrections')
+  @Roles(StaffRole.DOCTOR, StaffRole.SUPER_ADMIN)
+  async addCorrection(
+    @Param('id') id: string,
+    @Body() dto: AddCorrectionDto,
+    @Req() req: { user: StaffPrincipal }
+  ) {
+    return { data: await this.visits.addCorrection(id, dto, req.user) };
   }
 }

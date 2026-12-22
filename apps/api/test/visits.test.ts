@@ -520,3 +520,311 @@ describe('visit content: vitals, notes, diagnoses (in_progress only)', () => {
     expect(empty.status).toBe(400);
   });
 });
+
+/**
+ * Complete visit -> lock + corrections (Phase 2, Task 4; ADR-0010):
+ * - POST /visits/{id}/complete (DOC own / SA): atomically visit -> COMPLETED +
+ *   completedAt, prescription.issuedAt (if a row exists), appointment -> COMPLETED
+ *   (if appointmentId). Second complete -> 409 visit_completed.
+ * - Lock (ADR-0010): after COMPLETED, updateVitals / addNote('note') /
+ *   addDiagnosis / removeDiagnosis all return 409 visit_completed.
+ * - POST /visits/{id}/corrections (DOC own / SA): allowed ONLY when COMPLETED
+ *   (409 visit_in_progress while in progress); creates a ClinicalNote row of
+ *   type CORRECTION attributed to the author; the ONLY clinical write allowed
+ *   after the lock; audited visit.correction_added; visible through GET.
+ */
+describe('complete visit: lock + corrections (ADR-0010)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  const tokens: Record<string, string> = {};
+  let phoneSeq = 900_000;
+  const BR_A = 'v4-branch-a';
+  const U = {
+    sa: 'v4-user-sa',
+    baA: 'v4-user-ba-a',
+    docA1: 'v4-user-doc-a1',
+    docA2: 'v4-user-doc-a2',
+    recA: 'v4-user-rec-a',
+  };
+  const D = { a1: 'v4-doc-a1', a2: 'v4-doc-a2' };
+  const PATIENT_ID = 'v4-patient-1';
+  let checkedInVisitId = '';
+  let prescriptionVisitId = '';
+  let openVisitId = '';
+  let diagnosisId = '';
+
+  const staff = async (id: string, role: StaffRole, branchId?: string) => {
+    const phone = `+2018${phoneSeq++}`;
+    await prisma.user.create({
+      data: { id, fullName: id, phone, passwordHash: await argon2.hash(PASSWORD), role },
+    });
+    if (branchId) await prisma.staffAssignment.create({ data: { userId: id, branchId } });
+    const res = await Request(app.getHttpServer())
+      .post('/api/v1/auth/staff/login')
+      .send({ phone, password: PASSWORD });
+    tokens[id] = res.body.accessToken;
+  };
+
+  const postVisit = (token: string, body: Record<string, unknown>) =>
+    Request(app.getHttpServer())
+      .post('/api/v1/visits')
+      .set('Authorization', `Bearer ${token}`)
+      .send(body);
+
+  const completeVisit = (token: string, id: string) =>
+    Request(app.getHttpServer())
+      .post(`/api/v1/visits/${id}/complete`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({});
+
+  const postCorrection = (token: string, id: string, body: string) =>
+    Request(app.getHttpServer())
+      .post(`/api/v1/visits/${id}/corrections`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ body });
+
+  const req = (
+    token: string,
+    method: 'patch' | 'post' | 'delete',
+    url: string,
+    body?: Record<string, unknown>
+  ) => {
+    const r = Request(app.getHttpServer())[method](url).set('Authorization', `Bearer ${token}`);
+    return body ? r.send(body) : r;
+  };
+
+  const auditCount = (action: string, entityId: string) =>
+    prisma.auditLog.count({ where: { action, entityId } });
+
+  beforeAll(async () => {
+    ({ app, prisma } = await createTestApp());
+    await app.listen(0);
+    await prisma.branch.create({ data: { id: BR_A, name: 'V4 A' } });
+    await staff(U.sa, StaffRole.SUPER_ADMIN);
+    await staff(U.baA, StaffRole.BRANCH_ADMIN, BR_A);
+    await staff(U.docA1, StaffRole.DOCTOR, BR_A);
+    await staff(U.docA2, StaffRole.DOCTOR, BR_A);
+    await staff(U.recA, StaffRole.RECEPTIONIST, BR_A);
+    await prisma.doctor.create({ data: { id: D.a1, userId: U.docA1, slotMinutes: 15 } });
+    await prisma.doctor.create({ data: { id: D.a2, userId: U.docA2, slotMinutes: 15 } });
+    await prisma.patient.create({
+      data: { id: PATIENT_ID, fullNameAr: 'مكتمل', mobile: '+201055511122' },
+    });
+
+    // V1: check-in visit (has an appointment) owned by DOC-A1, with a diagnosis
+    // so removeDiagnosis has a target to be rejected after the lock.
+    const appt = await prisma.appointment.create({
+      data: {
+        id: 'v4-appt-1',
+        branchId: BR_A,
+        patientId: PATIENT_ID,
+        doctorId: D.a1,
+        slotStart: new Date(Date.now() + 3600_000),
+        slotMinutes: 15,
+        status: AppointmentStatus.SCHEDULED,
+        source: 'RECEPTION',
+      },
+    });
+    const checkIn = await Request(app.getHttpServer())
+      .patch(`/api/v1/appointments/${appt.id}/status`)
+      .set('Authorization', `Bearer ${tokens[U.recA]}`)
+      .send({ status: 'CHECKED_IN' });
+    expect(checkIn.status).toBe(200);
+    checkedInVisitId = (await prisma.visit.findUnique({ where: { appointmentId: appt.id } }))!.id;
+
+    const dx = await req(tokens[U.docA1], 'post', `/api/v1/visits/${checkedInVisitId}/diagnoses`, {
+      text: 'Acute pharyngitis',
+      isPrimary: true,
+    });
+    expect(dx.status).toBe(201);
+    diagnosisId = dx.body.data.id;
+
+    // V2: walk-in visit owned by DOC-A1 with a prescription row pre-created
+    // (prescriptions are normally created by a later task; complete() must
+    // set issuedAt on an existing row).
+    const v2 = await postVisit(tokens[U.recA], {
+      patientId: PATIENT_ID,
+      doctorId: U.docA1,
+      branchId: BR_A,
+    });
+    expect(v2.status).toBe(201);
+    prescriptionVisitId = v2.body.data.id;
+    await prisma.prescription.create({
+      data: { visitId: prescriptionVisitId, doctorId: D.a1 },
+    });
+
+    // V3: walk-in visit owned by DOC-A1, left IN_PROGRESS (complete RBAC +
+    // visit_in_progress correction tests).
+    const v3 = await postVisit(tokens[U.recA], {
+      patientId: PATIENT_ID,
+      doctorId: U.docA1,
+      branchId: BR_A,
+    });
+    expect(v3.status).toBe(201);
+    openVisitId = v3.body.data.id;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('own doctor: POST /visits/{id}/complete -> 200; visit COMPLETED + completedAt; appointment COMPLETED; audited', async () => {
+    const res = await completeVisit(tokens[U.docA1], checkedInVisitId);
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).toBe('COMPLETED');
+    expect(res.body.data.completedAt).toBeTruthy();
+
+    const row = await prisma.visit.findUnique({ where: { id: checkedInVisitId } });
+    expect(row!.status).toBe('COMPLETED');
+    expect(row!.completedAt).toBeInstanceOf(Date);
+
+    const appt = await prisma.visit
+      .findUnique({ where: { id: checkedInVisitId }, include: { appointment: true } });
+    expect(appt!.appointment).toBeTruthy();
+    expect(appt!.appointment!.status).toBe(AppointmentStatus.COMPLETED);
+
+    expect(await auditCount('visit.completed', checkedInVisitId)).toBe(1);
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: 'visit.completed', entityId: checkedInVisitId },
+    });
+    expect(audit!.actorId).toBe(U.docA1);
+  });
+
+  it('LOCK: after COMPLETED, all Task-3 mutations -> 409 visit_completed', async () => {
+    const v = await req(tokens[U.docA1], 'patch', `/api/v1/visits/${checkedInVisitId}/vitals`, { spo2: 99 });
+    expect(v.status).toBe(409);
+    expect(v.body.error.code).toBe('visit_completed');
+
+    const n = await req(tokens[U.docA1], 'post', `/api/v1/visits/${checkedInVisitId}/notes`, {
+      type: 'note',
+      body: 'late note',
+    });
+    expect(n.status).toBe(409);
+    expect(n.body.error.code).toBe('visit_completed');
+
+    const d = await req(tokens[U.docA1], 'post', `/api/v1/visits/${checkedInVisitId}/diagnoses`, {
+      text: 'late dx',
+    });
+    expect(d.status).toBe(409);
+    expect(d.body.error.code).toBe('visit_completed');
+
+    const del = await req(
+      tokens[U.docA1],
+      'delete',
+      `/api/v1/visits/${checkedInVisitId}/diagnoses/${diagnosisId}`
+    );
+    expect(del.status).toBe(409);
+    expect(del.body.error.code).toBe('visit_completed');
+    // Pre-existing diagnosis is untouched by the rejected delete.
+    expect(await prisma.diagnosis.count({ where: { id: diagnosisId } })).toBe(1);
+  });
+
+  it('second complete -> 409 visit_completed', async () => {
+    const res = await completeVisit(tokens[U.docA1], checkedInVisitId);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('visit_completed');
+    // SA second complete is also 409 (status beats role).
+    const bySa = await completeVisit(tokens[U.sa], checkedInVisitId);
+    expect(bySa.status).toBe(409);
+    expect(bySa.body.error.code).toBe('visit_completed');
+  });
+
+  it('correction on an IN_PROGRESS visit -> 409 visit_in_progress (nothing created)', async () => {
+    const res = await postCorrection(tokens[U.docA1], openVisitId, 'early correction');
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('visit_in_progress');
+    expect(await prisma.clinicalNote.count({ where: { visitId: openVisitId } })).toBe(0);
+  });
+
+  it('correction on a COMPLETED visit: foreign doctor -> 403 visit_foreign; REC -> 403 forbidden', async () => {
+    const foreign = await postCorrection(tokens[U.docA2], checkedInVisitId, 'nope');
+    expect(foreign.status).toBe(403);
+    expect(foreign.body.error.code).toBe('visit_foreign');
+    const rec = await postCorrection(tokens[U.recA], checkedInVisitId, 'nope');
+    expect(rec.status).toBe(403);
+    expect(rec.body.error.code).toBe('forbidden');
+  });
+
+  it('own doctor: correction after complete -> 201; row type CORRECTION, author = doctor; audited visit.correction_added', async () => {
+    const res = await postCorrection(
+      tokens[U.docA1],
+      checkedInVisitId,
+      'The recorded weight should read 71 kg'
+    );
+    expect(res.status).toBe(201);
+    expect(res.body.data.type).toBe('CORRECTION');
+    expect(res.body.data.body).toBe('The recorded weight should read 71 kg');
+    expect(res.body.data.authorId).toBe(U.docA1);
+
+    const row = await prisma.clinicalNote.findUnique({ where: { id: res.body.data.id } });
+    expect(row!.type).toBe('CORRECTION');
+    expect(row!.authorId).toBe(U.docA1);
+    expect(row!.visitId).toBe(checkedInVisitId);
+    expect(row!.patientId).toBe(PATIENT_ID);
+
+    expect(await auditCount('visit.correction_added', checkedInVisitId)).toBe(1);
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: 'visit.correction_added', entityId: checkedInVisitId },
+    });
+    expect(audit!.actorId).toBe(U.docA1);
+    expect(audit!.after).toMatchObject({ body: 'The recorded weight should read 71 kg' });
+  });
+
+  it('correction is visible through GET /visits/{id} (notes include the CORRECTION row)', async () => {
+    const res = await Request(app.getHttpServer())
+      .get(`/api/v1/visits/${checkedInVisitId}`)
+      .set('Authorization', `Bearer ${tokens[U.docA1]}`);
+    expect(res.status).toBe(200);
+    const correction = res.body.data.notes.find((n: { type: string }) => n.type === 'CORRECTION');
+    expect(correction).toBeTruthy();
+    expect(correction.authorId).toBe(U.docA1);
+    expect(correction.body).toBe('The recorded weight should read 71 kg');
+  });
+
+  it('complete on an IN_PROGRESS visit: foreign doctor -> 403 visit_foreign; REC and BA -> 403 forbidden', async () => {
+    const foreign = await completeVisit(tokens[U.docA2], openVisitId);
+    expect(foreign.status).toBe(403);
+    expect(foreign.body.error.code).toBe('visit_foreign');
+    const rec = await completeVisit(tokens[U.recA], openVisitId);
+    expect(rec.status).toBe(403);
+    expect(rec.body.error.code).toBe('forbidden');
+    const ba = await completeVisit(tokens[U.baA], openVisitId);
+    expect(ba.status).toBe(403);
+    expect(ba.body.error.code).toBe('forbidden');
+    // Visit untouched.
+    const row = await prisma.visit.findUnique({ where: { id: openVisitId } });
+    expect(row!.status).toBe('IN_PROGRESS');
+    expect(row!.completedAt).toBeNull();
+  });
+
+  it('complete with an existing prescription row sets prescription.issuedAt in the same transaction', async () => {
+    const res = await completeVisit(tokens[U.docA1], prescriptionVisitId);
+    expect(res.status).toBe(200);
+    const visit = await prisma.visit.findUnique({ where: { id: prescriptionVisitId } });
+    expect(visit!.status).toBe('COMPLETED');
+    expect(visit!.completedAt).toBeInstanceOf(Date);
+    const rx = await prisma.prescription.findUnique({ where: { visitId: prescriptionVisitId } });
+    expect(rx!.issuedAt).toBeInstanceOf(Date);
+  });
+
+  it('super admin: complete + correction pass on their own completed flow', async () => {
+    const v = await postVisit(tokens[U.sa], { patientId: PATIENT_ID, doctorId: U.docA2, branchId: BR_A });
+    expect(v.status).toBe(201);
+    const id = v.body.data.id;
+    const c = await completeVisit(tokens[U.sa], id);
+    expect(c.status).toBe(200);
+    const corr = await postCorrection(tokens[U.sa], id, 'SA correction');
+    expect(corr.status).toBe(201);
+    expect(corr.body.data.type).toBe('CORRECTION');
+    expect(corr.body.data.authorId).toBe(U.sa);
+  });
+
+  it('unknown visit id -> 404 visit_not_found on complete and corrections', async () => {
+    const c = await completeVisit(tokens[U.sa], 'v4-visit-missing');
+    expect(c.status).toBe(404);
+    expect(c.body.error.code).toBe('visit_not_found');
+    const r = await postCorrection(tokens[U.sa], 'v4-visit-missing', 'x');
+    expect(r.status).toBe(404);
+    expect(r.body.error.code).toBe('visit_not_found');
+  });
+});

@@ -62,7 +62,18 @@ export class VitalsDto {
   spo2?: number;
 }
 
-/** Note body. Only `note` is handled in Task 3; `correction` arrives in Task 4. */
+/**
+ * Correction body (Task 4, ADR-0010). Corrections are only accepted on
+ * COMPLETED visits and go through POST /visits/{id}/corrections — the only
+ * clinical write allowed after the lock.
+ */
+export class AddCorrectionDto {
+  @IsString()
+  @IsNotEmpty()
+  body!: string;
+}
+
+/** Note body. Only `note` is handled in Task 3; `correction` is Task 4's own endpoint. */
 export class AddNoteDto {
   @IsIn(['note', 'correction'])
   type!: 'note' | 'correction';

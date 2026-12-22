@@ -6,11 +6,12 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { ClinicalNoteType, Prisma, StaffRole, VisitStatus } from '@prisma/client';
+import { ClinicalNoteType, Prisma, StaffRole, VisitStatus, AppointmentStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { BranchScopeService, StaffPrincipal } from '../rbac/branch-scope.service';
 import {
+  AddCorrectionDto,
   AddDiagnosisDto,
   AddNoteDto,
   ClinicalNoteDto,
@@ -269,6 +270,113 @@ export class VisitsService {
       branchId: visit.branchId,
       before: { id: diagnosis.id, text: diagnosis.text, icd10Code: diagnosis.icd10Code, isPrimary: diagnosis.isPrimary },
     });
+  }
+
+  /**
+   * Role check shared by complete/correction: SUPER_ADMIN passes; DOCTOR only
+   * for their own visits (same Doctor-row resolution as the guard — the
+   * principal carries the user id, the visit carries the Doctor row id),
+   * else 403 (visit_foreign / forbidden).
+   */
+  private async assertCanFinalize(principal: StaffPrincipal, visit: { doctorId: string }) {
+    if (principal.role === StaffRole.DOCTOR) {
+      const self = await this.prisma.doctor.findUnique({ where: { userId: principal.userId } });
+      if (!self || visit.doctorId !== self.id) {
+        throw new ForbiddenException({
+          error: { code: 'visit_foreign', message: 'You may only act on your own visits' },
+        });
+      }
+    } else if (principal.role !== StaffRole.SUPER_ADMIN) {
+      throw new ForbiddenException({
+        error: { code: 'forbidden', message: 'You may not complete visits or add corrections' },
+      });
+    }
+  }
+
+  /**
+   * POST /visits/{id}/complete (Task 4, ADR-0010): DOC (own)/SA. One
+   * transaction: visit -> COMPLETED + completedAt; prescription.issuedAt if a
+   * prescription row already exists (created lazily by a later task — no row,
+   * no write); appointment -> COMPLETED if the visit has an appointmentId.
+   * A second complete is 409 visit_completed. Audited visit.completed.
+   */
+  async complete(visitId: string, principal: StaffPrincipal): Promise<VisitDetailDto> {
+    const visit = await this.prisma.visit.findUnique({ where: { id: visitId } });
+    if (!visit) throw this.notFound('visit_not_found', 'Visit not found');
+    if (visit.status === VisitStatus.COMPLETED) {
+      throw new ConflictException({
+        error: { code: 'visit_completed', message: 'Visit is already completed and locked' },
+      });
+    }
+    await this.assertCanFinalize(principal, visit);
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.visit.update({
+        where: { id: visitId },
+        data: { status: VisitStatus.COMPLETED, completedAt: now },
+      });
+      const prescription = await tx.prescription.findUnique({ where: { visitId } });
+      if (prescription) {
+        await tx.prescription.update({ where: { id: prescription.id }, data: { issuedAt: now } });
+      }
+      if (visit.appointmentId) {
+        await tx.appointment.update({
+          where: { id: visit.appointmentId },
+          data: { status: AppointmentStatus.COMPLETED },
+        });
+      }
+    });
+    await this.audit.append({
+      action: 'visit.completed',
+      actorId: principal.userId,
+      actorRole: principal.role,
+      entityType: 'visit',
+      entityId: visitId,
+      branchId: visit.branchId,
+      after: { status: 'COMPLETED', completedAt: now },
+    });
+    return this.detail(visitId);
+  }
+
+  /**
+   * POST /visits/{id}/corrections (Task 4, ADR-0010): DOC (own)/SA, allowed
+   * ONLY when the visit is COMPLETED (409 visit_in_progress while open).
+   * Creates a ClinicalNote of type CORRECTION attributed to the author — the
+   * only clinical write allowed after the lock. Audited visit.correction_added
+   * with the correction body in `after` only (never logged).
+   */
+  async addCorrection(
+    visitId: string,
+    dto: AddCorrectionDto,
+    principal: StaffPrincipal
+  ): Promise<ClinicalNoteDto> {
+    const visit = await this.prisma.visit.findUnique({ where: { id: visitId } });
+    if (!visit) throw this.notFound('visit_not_found', 'Visit not found');
+    await this.assertCanFinalize(principal, visit);
+    if (visit.status !== VisitStatus.COMPLETED) {
+      throw new ConflictException({
+        error: { code: 'visit_in_progress', message: 'Corrections are only allowed after the visit is completed' },
+      });
+    }
+    const note = await this.prisma.clinicalNote.create({
+      data: {
+        patientId: visit.patientId,
+        visitId,
+        authorId: principal.userId,
+        type: ClinicalNoteType.CORRECTION,
+        body: dto.body,
+      },
+    });
+    await this.audit.append({
+      action: 'visit.correction_added',
+      actorId: principal.userId,
+      actorRole: principal.role,
+      entityType: 'visit',
+      entityId: visitId,
+      branchId: visit.branchId,
+      after: { id: note.id, type: note.type, body: note.body },
+    });
+    return toClinicalNoteDto(note);
   }
 
   /** Full clinical read of a visit (no access check, no audit). */
