@@ -4,7 +4,7 @@ import { StaffJwtGuard } from '../auth/staff-jwt.guard';
 import { RolesGuard } from '../rbac/roles.guard';
 import { Roles } from '../rbac/roles.decorator';
 import { StaffPrincipal } from '../rbac/branch-scope.service';
-import { CreateLabTestDto, UpdateLabTestDto } from './labs.dto';
+import { CreateLabOrderDto, CreateLabTestDto, UpdateLabTestDto } from './labs.dto';
 import { LabsService } from './labs.service';
 
 /**
@@ -36,5 +36,25 @@ export class LabsController {
   @Roles(StaffRole.SUPER_ADMIN, StaffRole.BRANCH_ADMIN)
   async update(@Param('id') id: string, @Body() dto: UpdateLabTestDto, @Req() req: { user: StaffPrincipal }) {
     return { data: await this.labs.update(id, dto, req.user) };
+  }
+}
+
+/**
+ * Lab orders (Phase 2, Task 7; docs/01-prd.md F6):
+ * POST /labs/orders { visitId, labTestId } -> 201 LabOrderDto. DOCTOR (own
+ * in_progress visit) ONLY per the access matrix — SA/BA/REC all 403.
+ * The guard accepts any staff; LabsService.order enforces the check chain
+ * 404 visit_not_found -> 404 lab_test_inactive -> 409 visit_completed ->
+ * 403 forbidden / visit_foreign. (Nest's POST default status is 201.)
+ */
+@Controller('labs')
+@UseGuards(StaffJwtGuard, RolesGuard)
+export class LabsOrdersController {
+  constructor(private readonly labs: LabsService) {}
+
+  @Post('orders')
+  @Roles(StaffRole.RECEPTIONIST, StaffRole.BRANCH_ADMIN, StaffRole.DOCTOR, StaffRole.SUPER_ADMIN)
+  async order(@Body() dto: CreateLabOrderDto, @Req() req: { user: StaffPrincipal }) {
+    return { data: await this.labs.order(dto, req.user) };
   }
 }
