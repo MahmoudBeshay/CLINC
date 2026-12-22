@@ -12,6 +12,9 @@ import { StaffRole } from '@prisma/client';
  */
 const PASSWORD = 'Avail-Test-Pass-1!';
 const MONDAY = '2026-12-28';
+// Window is [today, today+30] Cairo days (slots.service.isWithinWindow). Computed at run
+// time (+45d, never drifts back in); was hardcoded '2027-01-21' and rotted.
+const OUTSIDE_WINDOW = new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10);
 
 describe('availability endpoint', () => {
   let app: INestApplication;
@@ -110,7 +113,7 @@ describe('availability endpoint', () => {
   });
 
   it('date outside the 30-day window is 422 date_out_of_window', async () => {
-    const res = await avail(tokens['av-recept-a'], '2027-01-21', 'av-branch-a'); // today+31
+    const res = await avail(tokens['av-recept-a'], OUTSIDE_WINDOW, 'av-branch-a'); // today+45
     expect(res.status).toBe(422);
     expect(res.body.error.code).toBe('date_out_of_window');
   });
