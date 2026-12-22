@@ -6,7 +6,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { AppointmentSource, AppointmentStatus, Prisma } from '@prisma/client';import { PrismaService } from '../prisma/prisma.service';
+import { AppointmentSource, AppointmentStatus, Prisma, VisitStatus } from '@prisma/client';import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { BranchScopeService, StaffPrincipal } from '../rbac/branch-scope.service';
 import { SlotsService } from '../slots/slots.service';
@@ -185,14 +185,42 @@ export class AppointmentsService {
       throw this.invalidTransition();
     }
 
-    const updated = await this.prisma.appointment.update({
-      where: { id },
-      data: {
-        status: to,
-        cancelReason: to === AppointmentStatus.CANCELLED ? body.cancelReason ?? null : undefined,
-        cancelBy: to === AppointmentStatus.CANCELLED ? principal.userId : undefined,
-      },
-    });
+    // Phase 2 (Task 2): check-in opens the visit in the same transaction.
+    // The unique visit.appointment_id index is the double-check-in guarantee:
+    // a racing second check-in fails visit.create with P2002 -> 409 below.
+    let updated;
+    try {
+      ({ updated } = await this.prisma.$transaction(async (tx) => {
+        const upd = await tx.appointment.update({
+          where: { id },
+          data: {
+            status: to,
+            cancelReason: to === AppointmentStatus.CANCELLED ? body.cancelReason ?? null : undefined,
+            cancelBy: to === AppointmentStatus.CANCELLED ? principal.userId : undefined,
+          },
+        });
+        if (to === AppointmentStatus.CHECKED_IN) {
+          await tx.visit.create({
+            data: {
+              appointmentId: upd.id,
+              branchId: upd.branchId,
+              patientId: upd.patientId,
+              doctorId: upd.doctorId,
+              status: VisitStatus.IN_PROGRESS,
+              startedAt: now,
+            },
+          });
+        }
+        return { updated: upd };
+      }));
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new ConflictException({
+          error: { code: 'visit_already_exists', message: 'A visit for this appointment already exists' },
+        });
+      }
+      throw e;
+    }
 
     if (to === AppointmentStatus.CANCELLED) {
       // A cancelled appointment must not be reminded: drop the queued job.

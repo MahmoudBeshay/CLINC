@@ -1,0 +1,267 @@
+import { beforeAll, afterAll, describe, it, expect } from 'vitest';
+import argon2 from 'argon2';
+import { INestApplication } from '@nestjs/common';
+import { createTestApp, request as Request } from './helpers/test-app';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { AppointmentStatus, StaffRole } from '@prisma/client';
+
+/**
+ * Open visits (Phase 2, Task 2; docs/superpowers/specs/2026-12-21-phase2-clinical-design.md):
+ * - check-in (PATCH /appointments/{id}/status -> CHECKED_IN) opens an IN_PROGRESS
+ *   visit atomically; the unique visit.appointment_id index guarantees one visit
+ *   per appointment — a second allowed check-in is 409 visit_already_exists.
+ * - walk-in (POST /visits) opens an EMPTY visit (appointmentId null): REC/BA/DOC/SA;
+ *   doctor must be staff-assigned to the target branch (404 doctor_not_in_branch);
+ *   target branch must be in the caller's visible branches (403 branch_forbidden);
+ *   a DOCTOR may only pick themselves; audited visit.open with walk_in: true.
+ * - GET /visits/{id}: DOC own visits only (else 404 visit_not_found), BA branch-scoped,
+ *   SA unrestricted; audited visit.view.
+ */
+const PASSWORD = 'Visits-Test-Pass-1!';
+const BR_A = 'vs-branch-a';
+const BR_B = 'vs-branch-b';
+
+const U = {
+  sa: 'vs-user-sa',
+  baA: 'vs-user-ba-a',
+  docA1: 'vs-user-doc-a1',
+  docA2: 'vs-user-doc-a2',
+  docB1: 'vs-user-doc-b1',
+  recA: 'vs-user-rec-a',
+};
+const D = { a1: 'vs-doc-a1', a2: 'vs-doc-a2', b1: 'vs-doc-b1' };
+const PATIENT_ID = 'vs-patient-1';
+
+describe('open visits: check-in + walk-in', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  const tokens: Record<string, string> = {};
+  let phoneSeq = 700_000;
+  let apptSeq = 0;
+  let checkedInApptId = '';
+  let walkInVisitId = '';
+
+  const staff = async (id: string, role: StaffRole, branchId?: string) => {
+    const phone = `+2018${phoneSeq++}`;
+    await prisma.user.create({
+      data: { id, fullName: id, phone, passwordHash: await argon2.hash(PASSWORD), role },
+    });
+    if (branchId) await prisma.staffAssignment.create({ data: { userId: id, branchId } });
+    const res = await Request(app.getHttpServer())
+      .post('/api/v1/auth/staff/login')
+      .send({ phone, password: PASSWORD });
+    tokens[id] = res.body.accessToken;
+  };
+
+  const mkAppt = async (id: string) =>
+    prisma.appointment.create({
+      data: {
+        id,
+        branchId: BR_A,
+        patientId: PATIENT_ID,
+        doctorId: D.a1,
+        slotStart: new Date(Date.now() + 3600_000 + apptSeq++ * 60_000),
+        slotMinutes: 15,
+        status: AppointmentStatus.SCHEDULED,
+        source: 'RECEPTION',
+      },
+    });
+
+  const patch = (token: string, id: string, body: Record<string, unknown>) =>
+    Request(app.getHttpServer())
+      .patch(`/api/v1/appointments/${id}/status`)
+      .set('Authorization', `Bearer ${token}`)
+      .send(body);
+
+  const postVisit = (token: string, body: Record<string, unknown>) =>
+    Request(app.getHttpServer())
+      .post('/api/v1/visits')
+      .set('Authorization', `Bearer ${token}`)
+      .send(body);
+
+  const getVisit = (token: string, id: string) =>
+    Request(app.getHttpServer())
+      .get(`/api/v1/visits/${id}`)
+      .set('Authorization', `Bearer ${token}`);
+
+  beforeAll(async () => {
+    ({ app, prisma } = await createTestApp());
+    await app.listen(0);
+    await prisma.branch.create({ data: { id: BR_A, name: 'Visits A' } });
+    await prisma.branch.create({ data: { id: BR_B, name: 'Visits B' } });
+    await staff(U.sa, StaffRole.SUPER_ADMIN);
+    await staff(U.baA, StaffRole.BRANCH_ADMIN, BR_A);
+    await staff(U.docA1, StaffRole.DOCTOR, BR_A);
+    await staff(U.docA2, StaffRole.DOCTOR, BR_A);
+    await staff(U.docB1, StaffRole.DOCTOR, BR_B);
+    await staff(U.recA, StaffRole.RECEPTIONIST, BR_A);
+    await prisma.doctor.create({ data: { id: D.a1, userId: U.docA1, slotMinutes: 15 } });
+    await prisma.doctor.create({ data: { id: D.a2, userId: U.docA2, slotMinutes: 15 } });
+    await prisma.doctor.create({ data: { id: D.b1, userId: U.docB1, slotMinutes: 15 } });
+    await prisma.patient.create({
+      data: { id: PATIENT_ID, fullNameAr: 'زائر', mobile: '+201012345678' },
+    });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('check-in opens an IN_PROGRESS visit for the appointment (response shape unchanged)', async () => {
+    const appt = await mkAppt('vs-appt-1');
+    const res = await patch(tokens[U.recA], appt.id, { status: 'CHECKED_IN' });
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).toBe('CHECKED_IN');
+    expect(res.body.data.visitId).toBeUndefined(); // Task 2 keeps the old response shape
+
+    const visit = await prisma.visit.findUnique({ where: { appointmentId: appt.id } });
+    expect(visit).toBeTruthy();
+    expect(visit!.doctorId).toBe(D.a1);
+    expect(visit!.patientId).toBe(PATIENT_ID);
+    expect(visit!.branchId).toBe(BR_A);
+    expect(visit!.status).toBe('IN_PROGRESS');
+    expect(visit!.startedAt).toBeInstanceOf(Date);
+    expect(visit!.completedAt).toBeNull();
+    checkedInApptId = appt.id;
+  });
+
+  it('a second allowed check-in of an appointment with an existing visit is 409 visit_already_exists', async () => {
+    // CHECKED_IN -> CHECKED_IN is 422 invalid_transition (state machine); the unique-index
+    // guarantee is exercised when the transition is legal again but the visit already exists.
+    await prisma.appointment.update({
+      where: { id: checkedInApptId },
+      data: { status: AppointmentStatus.SCHEDULED },
+    });
+    const res = await patch(tokens[U.recA], checkedInApptId, { status: 'CHECKED_IN' });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('visit_already_exists');
+    expect(await prisma.visit.count({ where: { appointmentId: checkedInApptId } })).toBe(1);
+  });
+
+  it('parallel check-in race: exactly one 200, one 4xx, and exactly one visit', async () => {
+    const appt = await mkAppt('vs-appt-race');
+    const [r1, r2] = await Promise.all([
+      patch(tokens[U.recA], appt.id, { status: 'CHECKED_IN' }),
+      patch(tokens[U.recA], appt.id, { status: 'CHECKED_IN' }),
+    ]);
+    const codes = [r1.status, r2.status].sort((a, b) => a - b);
+    expect(codes[0]).toBe(200);
+    expect(codes[1]).toBeGreaterThanOrEqual(400);
+    expect(codes[1]).toBeLessThan(500);
+    expect(await prisma.visit.count({ where: { appointmentId: appt.id } })).toBe(1);
+    const after = await prisma.appointment.findUnique({ where: { id: appt.id } });
+    expect(after!.status).toBe(AppointmentStatus.CHECKED_IN);
+  });
+
+  it('walk-in opens an empty visit (appointmentId null), audited visit.open', async () => {
+    const res = await postVisit(tokens[U.recA], {
+      patientId: PATIENT_ID,
+      doctorId: U.docA1,
+      branchId: BR_A,
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data.appointmentId).toBeNull();
+    expect(res.body.data.doctorId).toBe(D.a1);
+    expect(res.body.data.patientId).toBe(PATIENT_ID);
+    expect(res.body.data.branchId).toBe(BR_A);
+    expect(res.body.data.status).toBe('IN_PROGRESS');
+    expect(res.body.data.startedAt).toBeTruthy();
+    walkInVisitId = res.body.data.id;
+
+    const row = await prisma.visit.findUnique({ where: { id: walkInVisitId } });
+    expect(row).toBeTruthy();
+    expect(row!.appointmentId).toBeNull();
+
+    const audit = await prisma.auditLog.findMany({
+      where: { action: 'visit.open', entityId: walkInVisitId },
+    });
+    expect(audit).toHaveLength(1);
+    expect(audit[0].after).toMatchObject({ walk_in: true });
+  });
+
+  it('walk-in for a branch outside the caller scope is 403 branch_forbidden', async () => {
+    const res = await postVisit(tokens[U.recA], {
+      patientId: PATIENT_ID,
+      doctorId: U.docB1, // doctor IS assigned to branch b — the branch check must fire
+      branchId: BR_B,
+    });
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('branch_forbidden');
+  });
+
+  it('walk-in with a doctor not assigned to the target branch is 404 doctor_not_in_branch', async () => {
+    const res = await postVisit(tokens[U.recA], {
+      patientId: PATIENT_ID,
+      doctorId: U.docB1, // branch-b doctor, target branch a
+      branchId: BR_A,
+    });
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('doctor_not_in_branch');
+  });
+
+  it('a doctor may only walk in for themselves', async () => {
+    const other = await postVisit(tokens[U.docA1], {
+      patientId: PATIENT_ID,
+      doctorId: U.docA2,
+      branchId: BR_A,
+    });
+    expect(other.status).toBe(403);
+
+    const self = await postVisit(tokens[U.docA1], {
+      patientId: PATIENT_ID,
+      doctorId: U.docA1,
+      branchId: BR_A,
+    });
+    expect(self.status).toBe(201);
+    expect(self.body.data.doctorId).toBe(D.a1);
+  });
+
+  it('a doctor cannot check in an appointment (403, existing behavior kept)', async () => {
+    const appt = await mkAppt('vs-appt-doc');
+    const res = await patch(tokens[U.docA1], appt.id, { status: 'CHECKED_IN' });
+    expect(res.status).toBe(403);
+  });
+
+  it('GET /visits/{id}: DOC own / BA same-branch / SA -> 200; others -> 404 visit_not_found; audited visit.view', async () => {
+    const own = await getVisit(tokens[U.docA1], walkInVisitId);
+    expect(own.status).toBe(200);
+    expect(own.body.data.id).toBe(walkInVisitId);
+    expect(own.body.data.patient.id).toBe(PATIENT_ID);
+    expect(Array.isArray(own.body.data.diagnoses)).toBe(true);
+    expect(Array.isArray(own.body.data.notes)).toBe(true);
+
+    // Another doctor: 404 (no existence leak), not 403.
+    const crossDoc = await getVisit(tokens[U.docA2], walkInVisitId);
+    expect(crossDoc.status).toBe(404);
+    expect(crossDoc.body.error.code).toBe('visit_not_found');
+
+    // BA in the visit's branch: read.
+    expect((await getVisit(tokens[U.baA], walkInVisitId)).status).toBe(200);
+    // SA: unrestricted read.
+    expect((await getVisit(tokens[U.sa], walkInVisitId)).status).toBe(200);
+    // REC has no clinical read access.
+    expect((await getVisit(tokens[U.recA], walkInVisitId)).status).toBe(403);
+    // Unknown id: 404.
+    const missing = await getVisit(tokens[U.sa], 'vs-visit-does-not-exist');
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe('visit_not_found');
+
+    const views = await prisma.auditLog.findMany({
+      where: { action: 'visit.view', entityId: walkInVisitId },
+    });
+    expect(views.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('BA cannot read a visit from another branch (branch-scoped 404)', async () => {
+    // Super admin opens a branch-b walk-in visit.
+    const created = await postVisit(tokens[U.sa], {
+      patientId: PATIENT_ID,
+      doctorId: U.docB1,
+      branchId: BR_B,
+    });
+    expect(created.status).toBe(201);
+    const cross = await getVisit(tokens[U.baA], created.body.data.id);
+    expect(cross.status).toBe(404);
+    expect(cross.body.error.code).toBe('visit_not_found');
+  });
+});
