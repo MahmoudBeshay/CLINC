@@ -17,6 +17,9 @@ import {
   ClinicalNoteDto,
   DiagnosisDto,
   OpenWalkInVisitDto,
+  PrescriptionDto,
+  RxLineDto,
+  SavePrescriptionDto,
   VisitDetailDto,
   VisitDto,
   Vitals,
@@ -273,6 +276,162 @@ export class VisitsService {
   }
 
   /**
+   * Write guard for the e-prescription (Task 5): same 404 -> 409 -> 403 chain
+   * as authorizeMutation, but SUPER_ADMIN is NOT an authoring role — the matrix
+   * "Write prescriptions" is DOCTOR-only, so SA/BA/REC all get 403 forbidden
+   * (a doctor who doesn't own the visit gets 403 visit_foreign).
+   */
+  private async authorizePrescriptionWrite(visitId: string, principal: StaffPrincipal) {
+    const visit = await this.prisma.visit.findUnique({ where: { id: visitId } });
+    if (!visit) throw this.notFound('visit_not_found', 'Visit not found');
+    if (visit.status === VisitStatus.COMPLETED) {
+      throw new ConflictException({
+        error: { code: 'visit_completed', message: 'Visit is completed and locked' },
+      });
+    }
+    if (principal.role !== StaffRole.DOCTOR) {
+      throw new ForbiddenException({
+        error: { code: 'forbidden', message: 'You may not write prescriptions' },
+      });
+    }
+    const self = await this.prisma.doctor.findUnique({ where: { userId: principal.userId } });
+    if (!self || visit.doctorId !== self.id) {
+      throw new ForbiddenException({
+        error: { code: 'visit_foreign', message: 'You may only write prescriptions for your own visits' },
+      });
+    }
+    return visit;
+  }
+
+  /**
+   * POST /visits/{id}/prescription (Task 5): DOCTOR (own) only. One
+   * prescription per visit — the row is created lazily (doctorId = the visit's
+   * Doctor row) and every save REPLACES ALL lines (deleteMany + createMany)
+   * in one transaction while the visit is IN_PROGRESS. `notes` is updated only
+   * when provided. Audited prescription.saved with the line content in `after`
+   * (never logged).
+   */
+  async savePrescription(
+    visitId: string,
+    dto: SavePrescriptionDto,
+    principal: StaffPrincipal
+  ): Promise<PrescriptionDto> {
+    const visit = await this.authorizePrescriptionWrite(visitId, principal);
+    const saved = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.prescription.findUnique({ where: { visitId } });
+      if (existing) {
+        await tx.prescriptionLine.deleteMany({ where: { prescriptionId: existing.id } });
+      }
+      const prescription = existing
+        ? await tx.prescription.update({
+            where: { id: existing.id },
+            data: { notes: dto.notes !== undefined ? dto.notes : undefined },
+          })
+        : await tx.prescription.create({
+            data: { visitId, doctorId: visit.doctorId, notes: dto.notes ?? null },
+          });
+      await tx.prescriptionLine.createMany({
+        data: dto.lines.map((line) => ({
+          prescriptionId: prescription.id,
+          medication: line.medication,
+          dose: line.dose,
+          route: line.route,
+          frequency: line.frequency,
+          duration: line.duration,
+          notes: line.notes ?? null,
+        })),
+      });
+      return prescription;
+    });
+    await this.audit.append({
+      action: 'prescription.saved',
+      actorId: principal.userId,
+      actorRole: principal.role,
+      entityType: 'visit',
+      entityId: visitId,
+      branchId: visit.branchId,
+      after: {
+        prescriptionId: saved.id,
+        notes: saved.notes,
+        lines: dto.lines.map((line) => ({
+          medication: line.medication,
+          dose: line.dose,
+          route: line.route,
+          frequency: line.frequency,
+          duration: line.duration,
+          notes: line.notes ?? null,
+        })),
+      },
+    });
+    return this.prescriptionDto(visitId, saved);
+  }
+
+  /**
+   * GET /visits/{id}/prescription (Task 5): DOC own visits only (else 404, no
+   * existence leak), BA branch-scoped (else 404), SA unrestricted. Read is
+   * always allowed — including on COMPLETED visits. Returns null while the
+   * visit has no prescription yet (lazy create on first save). Every read is
+   * staff access to a patient record: audited prescription.view (AGENTS.md D).
+   */
+  async getPrescription(visitId: string, principal: StaffPrincipal): Promise<PrescriptionDto | null> {
+    const visit = await this.prisma.visit.findUnique({ where: { id: visitId } });
+    if (!visit) throw this.notFound('visit_not_found', 'Visit not found');
+    if (principal.role === StaffRole.DOCTOR) {
+      // visit.doctorId is the Doctor row id; the principal carries the user id.
+      const self = await this.prisma.doctor.findUnique({ where: { userId: principal.userId } });
+      if (!self || visit.doctorId !== self.id) {
+        throw this.notFound('visit_not_found', 'Visit not found');
+      }
+    }
+    const visible = this.scope.visibleBranchIds(principal);
+    if (visible !== 'all' && !visible.includes(visit.branchId)) {
+      throw this.notFound('visit_not_found', 'Visit not found');
+    }
+
+    const prescription = await this.prisma.prescription.findUnique({
+      where: { visitId },
+      include: { lines: { orderBy: { createdAt: 'asc' } } },
+    });
+
+    await this.audit.append({
+      action: 'prescription.view',
+      actorId: principal.userId,
+      actorRole: principal.role,
+      entityType: 'visit',
+      entityId: visitId,
+      branchId: visit.branchId,
+    });
+
+    if (!prescription) return null;
+    return {
+      id: prescription.id,
+      visitId: prescription.visitId,
+      doctorId: prescription.doctorId,
+      notes: prescription.notes,
+      issuedAt: prescription.issuedAt,
+      lines: prescription.lines.map(toRxLineDto),
+    };
+  }
+
+  private async prescriptionDto(
+    visitId: string,
+    p: { id: string; doctorId: string; notes: string | null; issuedAt: Date | null }
+  ): Promise<PrescriptionDto> {
+    const lines = await this.prisma.prescriptionLine.findMany({
+      where: { prescriptionId: p.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    return {
+      id: p.id,
+      visitId,
+      doctorId: p.doctorId,
+      notes: p.notes,
+      issuedAt: p.issuedAt,
+      lines: lines.map(toRxLineDto),
+    };
+  }
+
+  /**
    * Role check shared by complete/correction: SUPER_ADMIN passes; DOCTOR only
    * for their own visits (same Doctor-row resolution as the guard — the
    * principal carries the user id, the visit carries the Doctor row id),
@@ -446,6 +605,24 @@ function toDiagnosisDto(d: { id: string; text: string; icd10Code: string | null;
     icd10Code: d.icd10Code,
     isPrimary: d.isPrimary,
     createdAt: d.createdAt,
+  };
+}
+
+function toRxLineDto(l: {
+  medication: string;
+  dose: string;
+  route: string;
+  frequency: string;
+  duration: string;
+  notes: string | null;
+}): RxLineDto {
+  return {
+    medication: l.medication,
+    dose: l.dose,
+    route: l.route,
+    frequency: l.frequency,
+    duration: l.duration,
+    notes: l.notes ?? undefined,
   };
 }
 
