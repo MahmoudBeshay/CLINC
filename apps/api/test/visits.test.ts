@@ -729,10 +729,14 @@ describe('complete visit: lock + corrections (ADR-0010)', () => {
     expect(bySa.body.error.code).toBe('visit_completed');
   });
 
-  it('correction on an IN_PROGRESS visit -> 409 visit_in_progress (nothing created)', async () => {
+  it('correction on an IN_PROGRESS visit -> 409 visit_in_progress (nothing created; status checked before role)', async () => {
     const res = await postCorrection(tokens[U.docA1], openVisitId, 'early correction');
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('visit_in_progress');
+    // Foreign doctor too: 409 (status before role), not 403 visit_foreign.
+    const foreign = await postCorrection(tokens[U.docA2], openVisitId, 'early foreign correction');
+    expect(foreign.status).toBe(409);
+    expect(foreign.body.error.code).toBe('visit_in_progress');
     expect(await prisma.clinicalNote.count({ where: { visitId: openVisitId } })).toBe(0);
   });
 
