@@ -4,7 +4,7 @@ import { StaffJwtGuard } from '../auth/staff-jwt.guard';
 import { RolesGuard } from '../rbac/roles.guard';
 import { Roles } from '../rbac/roles.decorator';
 import { StaffPrincipal } from '../rbac/branch-scope.service';
-import { CreateLabOrderDto, CreateLabTestDto, UpdateLabTestDto } from './labs.dto';
+import { CreateLabOrderDto, CreateLabTestDto, EnterLabResultDto, LabQueueQueryDto, UpdateLabTestDto } from './labs.dto';
 import { LabsService } from './labs.service';
 
 /**
@@ -56,5 +56,27 @@ export class LabsOrdersController {
   @Roles(StaffRole.RECEPTIONIST, StaffRole.BRANCH_ADMIN, StaffRole.DOCTOR, StaffRole.SUPER_ADMIN)
   async order(@Body() dto: CreateLabOrderDto, @Req() req: { user: StaffPrincipal }) {
     return { data: await this.labs.order(dto, req.user) };
+  }
+
+  /**
+   * GET /labs/queue?status=ordered|result_ready (Task 8) — the lab work queue.
+   * SA and DOC see all branches; BA/REC only their own (service-side scope).
+   */
+  @Get('queue')
+  @Roles(StaffRole.SUPER_ADMIN, StaffRole.BRANCH_ADMIN, StaffRole.RECEPTIONIST, StaffRole.DOCTOR)
+  async queue(@Query() q: LabQueueQueryDto, @Req() req: { user: StaffPrincipal }) {
+    return { data: await this.labs.queue(q.status, req.user) };
+  }
+
+  /**
+   * POST /labs/orders/{id}/result (Task 8) -> 201 LabOrderDto. SA / BA(B) /
+   * REC(B) / DOC; branch-invisible = 404. Service check chain: 404 -> 409
+   * lab_result_exists -> 422 lab_result_type_mismatch. Notifies the patient's
+   * portal user (best-effort) and audits lab.result_entered.
+   */
+  @Post('orders/:id/result')
+  @Roles(StaffRole.SUPER_ADMIN, StaffRole.BRANCH_ADMIN, StaffRole.RECEPTIONIST, StaffRole.DOCTOR)
+  async enterResult(@Param('id') id: string, @Body() dto: EnterLabResultDto, @Req() req: { user: StaffPrincipal }) {
+    return { data: await this.labs.enterResult(id, dto, req.user) };
   }
 }

@@ -91,6 +91,29 @@ export class CreateLabOrderDto {
   labTestId!: string;
 }
 
+/** GET /labs/queue?status= (Phase 2, Task 8): work-queue status filter. */
+export class LabQueueQueryDto {
+  @IsIn(['ordered', 'result_ready'])
+  status!: 'ordered' | 'result_ready';
+}
+
+/**
+ * POST /labs/orders/{id}/result (Task 8): the field matching the test's
+ * resultType is required — enforced in the service (422 lab_result_type_mismatch)
+ * because it depends on the test row, not on the payload alone.
+ */
+export class EnterLabResultDto {
+  @IsOptional()
+  @IsNumber({ allowNaN: false })
+  valueNumeric?: number;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  valueText?: string;
+}
+
 /** LabResultDto (Tasks 8/9): valueNumeric is a STRING (numeric money rule). */
 export interface LabResultDto {
   valueNumeric: string | null;
