@@ -157,6 +157,22 @@ async function main() {
     console.log(`seeded dev patient ${devPatientPhone}`);
   }
 
+  // Lab test catalog (synthetic). Idempotent: upsert by nameEn, update {} — seeded only when absent.
+  const labTests = [
+    { id: 'lab-cbc', nameEn: 'CBC', nameAr: 'تعداد الدم الكامل', price: 150, resultType: 'NUMERIC' as const, unit: null },
+    { id: 'lab-fbs', nameEn: 'FBS', nameAr: 'سكر الصائم', price: 75, resultType: 'NUMERIC' as const, unit: 'mg/dL' },
+    { id: 'lab-tsh', nameEn: 'TSH', nameAr: 'هرمون الغدة الدرقية', price: 250, resultType: 'NUMERIC' as const, unit: 'mIU/L' },
+    { id: 'lab-urinalysis', nameEn: 'Urinalysis', nameAr: 'تحليل البول', price: 100, resultType: 'TEXT' as const, unit: null },
+  ];
+  for (const t of labTests) {
+    await prisma.labTest.upsert({
+      where: { nameEn: t.nameEn },
+      update: {},
+      create: t,
+    });
+  }
+  console.log(`seeded lab tests (${labTests.length})`);
+
   console.log('seed complete (dev-only synthetic data)');
 }
 

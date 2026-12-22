@@ -25,6 +25,8 @@ model Branch {
   appointments     Appointment[]
   patients         Patient[]
   auditLogs        AuditLog[]
+  visits           Visit[]
+  labOrders        LabOrder[]
   @@map("branch")
 }
 
@@ -87,6 +89,8 @@ model Patient {
   createdBranch  Branch?         @relation(fields: [createdByBranchId], references: [id], onDelete: SetNull)
   appointments   Appointment[]
   notifications  Notification[]
+  visits         Visit[]
+  clinicalNotes  ClinicalNote[]
 
   @@index([fullNameAr])
   @@map("patient")
@@ -118,6 +122,8 @@ model Doctor {
   branches    DoctorBranch[]
   schedules   DoctorSchedule[]
   appointments Appointment[]
+  visits      Visit[]
+  prescriptions Prescription[]
   @@map("doctor")
 }
 
@@ -229,6 +235,7 @@ model Appointment {
   branch Branch  @relation(fields: [branchId], references: [id])
   patient Patient @relation(fields: [patientId], references: [id])
   doctor Doctor  @relation(fields: [doctorId], references: [id])
+  visit  Visit?
 
   @@index([branchId, slotStart])
   @@index([patientId])
@@ -292,6 +299,169 @@ model Notification {
 
   @@index([userId, createdAt])
   @@map("notification")
+}
+
+// ---------- Clinical (Phase 2; ADR-0010: append-only in practice) ----------
+// Visits are never hard-deleted — clinical children (diagnosis, clinical_note,
+// lab_order, prescription_line) reference visit with plain refs, no cascade.
+
+enum VisitStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+model Visit {
+  id            String      @id @default(uuid())
+  branchId      String
+  appointmentId String?     @unique // one visit per appointment; null = walk-in
+  patientId     String
+  doctorId      String
+  status        VisitStatus
+  startedAt     DateTime
+  completedAt   DateTime?
+  vitals        Json? // {temp, bpSys, bpDia, heartRate, weightKg, heightCm, spo2}
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  branch       Branch        @relation(fields: [branchId], references: [id])
+  appointment  Appointment?  @relation(fields: [appointmentId], references: [id])
+  patient      Patient       @relation(fields: [patientId], references: [id])
+  doctor       Doctor        @relation(fields: [doctorId], references: [id])
+  diagnoses    Diagnosis[]
+  clinicalNotes ClinicalNote[]
+  labOrders    LabOrder[]
+  prescription Prescription?
+
+  @@index([branchId, startedAt])
+  @@map("visit")
+}
+
+model Diagnosis {
+  id        String   @id @default(uuid())
+  visitId   String
+  text      String
+  icd10Code String? // optional free-text ICD-10 code (design decision 4)
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  visit Visit @relation(fields: [visitId], references: [id])
+
+  @@map("diagnosis")
+}
+
+enum ClinicalNoteType {
+  NOTE
+  CORRECTION // correction on a locked (completed) visit
+}
+
+model ClinicalNote {
+  id        String           @id @default(uuid())
+  patientId String
+  visitId   String?
+  authorId  String
+  type      ClinicalNoteType
+  body      String
+  createdAt DateTime         @default(now())
+
+  patient Patient  @relation(fields: [patientId], references: [id])
+  visit   Visit?   @relation(fields: [visitId], references: [id])
+
+  @@map("clinical_note")
+}
+
+enum LabResultType {
+  NUMERIC
+  TEXT
+}
+
+model LabTest {
+  id         String        @id @default(uuid())
+  nameAr     String
+  nameEn     String        @unique // seed/catalog key
+  price      Decimal       @db.Decimal(10, 2)
+  resultType LabResultType
+  unit       String?
+  active     Boolean       @default(true)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  orders LabOrder[]
+
+  @@map("lab_test")
+}
+
+enum LabOrderStatus {
+  ORDERED
+  RESULT_READY
+  EXTERNAL
+}
+
+model LabOrder {
+  id        String         @id @default(uuid())
+  visitId   String
+  branchId  String
+  labTestId String
+  status    LabOrderStatus @default(ORDERED)
+  orderedBy String
+  createdAt DateTime       @default(now())
+
+  visit   Visit   @relation(fields: [visitId], references: [id])
+  branch  Branch  @relation(fields: [branchId], references: [id])
+  labTest LabTest @relation(fields: [labTestId], references: [id])
+  result  LabResult?
+
+  @@index([branchId, status])
+  @@map("lab_order")
+}
+
+enum LabResultSource {
+  INTERNAL
+  EXTERNAL_PDF
+}
+
+model LabResult {
+  id           String          @id @default(uuid())
+  labOrderId   String          @unique // one result per order
+  valueNumeric Decimal?        @db.Decimal(10, 2)
+  valueText    String?
+  enteredBy    String
+  enteredAt    DateTime
+  source       LabResultSource @default(INTERNAL)
+
+  labOrder LabOrder @relation(fields: [labOrderId], references: [id])
+
+  @@map("lab_result")
+}
+
+model Prescription {
+  id        String    @id @default(uuid())
+  visitId   String    @unique // one prescription per visit
+  doctorId  String
+  notes     String?
+  issuedAt  DateTime?
+  createdAt DateTime  @default(now())
+
+  visit   Visit              @relation(fields: [visitId], references: [id])
+  doctor  Doctor             @relation(fields: [doctorId], references: [id])
+  lines   PrescriptionLine[]
+
+  @@map("prescription")
+}
+
+model PrescriptionLine {
+  id             String   @id @default(uuid())
+  prescriptionId String
+  medication     String
+  dose           String
+  route          String
+  frequency      String
+  duration       String
+  notes          String?
+  createdAt      DateTime @default(now())
+
+  prescription Prescription @relation(fields: [prescriptionId], references: [id])
+
+  @@map("prescription_line")
 }
 
 // ---------- Audit (append-only; app DB role gets INSERT only) ----------
