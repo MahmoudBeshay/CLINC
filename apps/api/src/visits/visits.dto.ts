@@ -1,4 +1,18 @@
-import { IsBoolean, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
+import {
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { Type } from 'class-transformer';
 
 /** Walk-in body (docs/06-api-design.md Phase 2): { patientId, doctorId, branchId }. */
 export class OpenWalkInVisitDto {
@@ -96,6 +110,64 @@ export class AddDiagnosisDto {
   @IsOptional()
   @IsBoolean()
   isPrimary?: boolean;
+}
+
+/** One e-prescription line (Phase 2, Task 5). Plain strings; lengths per docs/06. */
+export class RxLineDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  medication!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  dose!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  route!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  frequency!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  duration!: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+/**
+ * Prescription save body (Phase 2, Task 5): at least one line (empty -> 400).
+ * Every save REPLACES ALL lines of the visit's single prescription.
+ */
+export class SavePrescriptionDto {
+  @IsOptional()
+  @IsString()
+  notes?: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => RxLineDto)
+  lines!: RxLineDto[];
+}
+
+/** Prescription as returned by GET/POST /visits/{id}/prescription. */
+export interface PrescriptionDto {
+  id: string;
+  visitId: string;
+  doctorId: string;
+  notes: string | null;
+  issuedAt: Date | null;
+  lines: RxLineDto[];
 }
 
 /** Vitals as carried on the visit (all fields optional, numeric). */
