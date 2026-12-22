@@ -340,10 +340,12 @@ export class VisitsService {
 
   /**
    * POST /visits/{id}/corrections (Task 4, ADR-0010): DOC (own)/SA, allowed
-   * ONLY when the visit is COMPLETED (409 visit_in_progress while open).
-   * Creates a ClinicalNote of type CORRECTION attributed to the author — the
-   * only clinical write allowed after the lock. Audited visit.correction_added
-   * with the correction body in `after` only (never logged).
+   * ONLY when the visit is COMPLETED (409 visit_in_progress while open —
+   * status is checked BEFORE role, matching the guard's 404 -> 409 -> 403
+   * chain). Creates a ClinicalNote of type CORRECTION attributed to the
+   * author — the only clinical write allowed after the lock. Audited
+   * visit.correction_added with the correction body in `after` only (never
+   * logged).
    */
   async addCorrection(
     visitId: string,
@@ -352,12 +354,12 @@ export class VisitsService {
   ): Promise<ClinicalNoteDto> {
     const visit = await this.prisma.visit.findUnique({ where: { id: visitId } });
     if (!visit) throw this.notFound('visit_not_found', 'Visit not found');
-    await this.assertCanFinalize(principal, visit);
     if (visit.status !== VisitStatus.COMPLETED) {
       throw new ConflictException({
         error: { code: 'visit_in_progress', message: 'Corrections are only allowed after the visit is completed' },
       });
     }
+    await this.assertCanFinalize(principal, visit);
     const note = await this.prisma.clinicalNote.create({
       data: {
         patientId: visit.patientId,
