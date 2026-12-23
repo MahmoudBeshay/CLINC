@@ -41,8 +41,12 @@ const COMMANDS = new Set(['audit', 'sast', 'trivy-fs', 'load', ...STUBS]);
 
 /**
  * Spawn `docker run --rm [-e VAR=... ...] [-v EXTRA ...] [--add-host host-gateway] -v <root>:/repo -w /repo <image> <args...>`,
- * streaming stdout/stderr and resolving with the scanner's exit code.
- * No shell is involved — no path interpolation risk.
+ * streaming stdout/stderr and resolving with the contract exit code: 0 when the
+ * scanner exits 0, 1 for ANY other outcome (non-zero exit code — e.g. k6's 99
+ * threshold-breach code — or termination by signal) or a docker spawn failure.
+ * Raw scanner codes must never leak out; the dispatcher's 2 (usage/stub) is set
+ * before any docker call and stays 2. No shell is involved — no path
+ * interpolation risk.
  */
 function dockerRun(image, args, { env = [], volumes = [], hostGateway = false } = {}) {
   return new Promise((resolve) => {
@@ -65,9 +69,11 @@ function dockerRun(image, args, { env = [], volumes = [], hostGateway = false } 
     );
     child.on('error', (err) => {
       console.error(`security-gates: failed to start docker: ${err.message}`);
-      resolve(127);
+      resolve(1);
     });
-    child.on('close', (code, signal) => resolve(code ?? (signal ? 1 : 0)));
+    // code is null when the process was killed by a signal — that is not a
+    // clean exit, so it maps to 1 as well.
+    child.on('close', (code) => resolve(code === 0 ? 0 : 1));
   });
 }
 
@@ -257,7 +263,26 @@ async function audit() {
  */
 async function load() {
   const baseUrl = process.env.BASE_URL || 'http://localhost:3001';
-  const target = baseUrl.replace(/localhost/g, 'host.docker.internal');
+  // Rewrite ONLY when the host IS localhost: a substring replace would also
+  // rewrite 'localhost' inside, e.g., 'notlocalhost.example.com'.
+  let parsed;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    console.error(`security-gates: load — BASE_URL is not a valid URL: ${baseUrl}`);
+    usage();
+    return 2;
+  }
+  if (parsed.hostname === 'localhost') {
+    parsed.hostname = 'host.docker.internal';
+  }
+  // new URL() adds a trailing '/' when the input had none, and the smoke
+  // script appends '/api/...' after BASE_URL — drop it so the URL is unchanged
+  // for non-localhost targets.
+  let target = parsed.toString();
+  if (!baseUrl.endsWith('/') && target.endsWith('/')) {
+    target = target.slice(0, -1);
+  }
   return dockerRun(IMAGES.k6, ['run', '/scripts/smoke.js'], {
     env: [`BASE_URL=${target}`],
     volumes: [`${path.join(REPO_ROOT, 'e2e', 'load')}:/scripts:ro`],
