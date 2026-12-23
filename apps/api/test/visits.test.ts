@@ -107,15 +107,17 @@ describe('open visits: check-in + walk-in', () => {
     await app.close();
   });
 
-  it('check-in opens an IN_PROGRESS visit for the appointment (response shape unchanged)', async () => {
+  it('check-in opens an IN_PROGRESS visit for the appointment (response carries visitId)', async () => {
     const appt = await mkAppt('vs-appt-1');
     const res = await patch(tokens[U.recA], appt.id, { status: 'CHECKED_IN' });
     expect(res.status).toBe(200);
     expect(res.body.data.status).toBe('CHECKED_IN');
-    expect(res.body.data.visitId).toBeUndefined(); // Task 2 keeps the old response shape
+    // Task 12: the check-in response carries the new visit id (dashboard link).
+    expect(typeof res.body.data.visitId).toBe('string');
 
     const visit = await prisma.visit.findUnique({ where: { appointmentId: appt.id } });
     expect(visit).toBeTruthy();
+    expect(visit!.id).toBe(res.body.data.visitId);
     expect(visit!.doctorId).toBe(D.a1);
     expect(visit!.patientId).toBe(PATIENT_ID);
     expect(visit!.branchId).toBe(BR_A);

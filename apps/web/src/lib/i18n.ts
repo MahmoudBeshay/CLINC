@@ -76,6 +76,20 @@ const en = {
   actions: 'Actions',
   openVisit: 'Open visit',
   searchPatient: 'Search patient',
+  /* Staff appointments dashboard (Task 12) */
+  time: 'Time',
+  patient: 'Patient',
+  statusScheduled: 'Scheduled',
+  statusCheckedIn: 'Checked in',
+  statusCancelled: 'Cancelled',
+  noAppointmentsToday: 'No appointments today',
+  walkInVisit: 'Walk-in visit',
+  createVisit: 'Create visit',
+  visitCreated: 'Visit created',
+  noResults: 'No results',
+  errorOccurred: 'Something went wrong',
+  loading: 'Loading…',
+  backToDashboard: 'Back to dashboard',
 } as const;
 
 const ar: Record<keyof typeof en, string> = {
@@ -150,6 +164,20 @@ const ar: Record<keyof typeof en, string> = {
   actions: 'إجراءات',
   openVisit: 'فتح زيارة',
   searchPatient: 'البحث عن مريض',
+  /* لوحة مواعيد الموظفين (Task 12) */
+  time: 'الوقت',
+  patient: 'المريض',
+  statusScheduled: 'مجدول',
+  statusCheckedIn: 'تم الاستلام',
+  statusCancelled: 'ملغى',
+  noAppointmentsToday: 'لا توجد مواعيد اليوم',
+  walkInVisit: 'زيارة مريض مباشر',
+  createVisit: 'إنشاء الزيارة',
+  visitCreated: 'تم إنشاء الزيارة',
+  noResults: 'لا توجد نتائج',
+  errorOccurred: 'حدث خطأ ما',
+  loading: 'جارٍ التحميل…',
+  backToDashboard: 'العودة إلى لوحة التحكم',
 };
 
 export type MessageKey = keyof typeof en;

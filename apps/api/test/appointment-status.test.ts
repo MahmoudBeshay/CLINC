@@ -104,6 +104,15 @@ describe('appointment status transitions', () => {
     expect(ntf).toHaveLength(2); // in_app + sms
   });
 
+  it('check-in response carries the created visitId (Task 12 dashboard link)', async () => {
+    const appt = await mkAppt('st-pu-2', new Date(Date.now() + 5400_000));
+    const res = await patch(tokens['st-recept-a'], appt.id, { status: 'CHECKED_IN' });
+    expect(res.status).toBe(200);
+    expect(typeof res.body.data.visitId).toBe('string');
+    const visit = await prisma.visit.findUnique({ where: { id: res.body.data.visitId } });
+    expect(visit).toMatchObject({ appointmentId: appt.id, status: 'IN_PROGRESS' });
+  });
+
   it('double check-in is 422 invalid_transition', async () => {
     const appt = await mkAppt('st-pu-1', new Date(Date.now() + 7200_000), AppointmentStatus.CHECKED_IN);
     const res = await patch(tokens['st-recept-a'], appt.id, { status: 'CHECKED_IN' });

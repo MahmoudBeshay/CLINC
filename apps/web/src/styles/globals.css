@@ -120,6 +120,11 @@ button {
   padding: var(--space-4);
 }
 
+/* Wide page column (dashboards with tables, Task 12). */
+.page-wide {
+  max-width: 960px;
+}
+
 /* ---- Components ------------------------------------------------------ */
 .card {
   background: var(--color-surface);

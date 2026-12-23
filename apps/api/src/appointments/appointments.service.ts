@@ -189,8 +189,9 @@ export class AppointmentsService {
     // The unique visit.appointment_id index is the double-check-in guarantee:
     // a racing second check-in fails visit.create with P2002 -> 409 below.
     let updated;
+    let visitId: string | null = null;
     try {
-      ({ updated } = await this.prisma.$transaction(async (tx) => {
+      ({ updated, visitId } = await this.prisma.$transaction(async (tx) => {
         const upd = await tx.appointment.update({
           where: { id },
           data: {
@@ -199,8 +200,9 @@ export class AppointmentsService {
             cancelBy: to === AppointmentStatus.CANCELLED ? principal.userId : undefined,
           },
         });
+        let vid: string | null = null;
         if (to === AppointmentStatus.CHECKED_IN) {
-          await tx.visit.create({
+          const visit = await tx.visit.create({
             data: {
               appointmentId: upd.id,
               branchId: upd.branchId,
@@ -210,8 +212,9 @@ export class AppointmentsService {
               startedAt: now,
             },
           });
+          vid = visit.id;
         }
-        return { updated: upd };
+        return { updated: upd, visitId: vid };
       }));
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
@@ -259,7 +262,9 @@ export class AppointmentsService {
       before: { status: appt.status },
       after: { status: to },
     });
-    return updated;
+    // Task 12: the check-in response carries the new visit id so the dashboard
+    // can link the row to /staff/visits/{visitId} without an extra fetch.
+    return visitId ? { ...updated, visitId } : updated;
   }
 
   // ---------- lists (Task 9) ----------
@@ -303,7 +308,13 @@ export class AppointmentsService {
     const data = await this.prisma.appointment.findMany({
       where,
       orderBy: { slotStart: 'asc' },
-      include: { patient: { select: { fullNameAr: true, mobile: true } } },
+      include: {
+        patient: { select: { fullNameAr: true, mobile: true } },
+        // Task 12 dashboard: doctor name column + DOC self-filter (userId);
+        // linked visit id powers the Open-visit link for checked-in rows.
+        doctor: { select: { userId: true, user: { select: { fullName: true } } } },
+        visit: { select: { id: true } },
+      },
     });
     return { data };
   }
