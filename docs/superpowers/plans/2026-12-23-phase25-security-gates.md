@@ -405,3 +405,19 @@ Roadmap Phase 2.5 → COMPLETE (gate evidence summary in the phase block); Obsid
 git add -A
 git commit -m "docs: Phase 2.5 complete — security & quality gates verified end-to-end"
 ```
+
+## Execution deviations (recorded, approved in ledger)
+
+- **Task 2 (trivy-fs, two passes):** trivy 0.77 `fs --scanners vuln,secret --severity MEDIUM` silently
+  suppresses ALL secret findings (verified empirically), so `trivy-fs` runs two passes — vuln pass with
+  `--severity MEDIUM`, secret pass without severity — and fails on either. Contract unchanged (exit 1 on
+  any MEDIUM+ vuln or any secret).
+- **Task 2 (fixture key):** trivy ignores AWS's documented example key `AKIAIOSFODNN7EXAMPLE`; the
+  fixture test uses a synthetic AKIA-pattern key (not a real credential).
+- **Task 2 (SCA baseline):** `npm audit` cannot reach exit 0 in-task — 11 moderate+ advisories whose
+  fixes require major bumps (vitest 3→5/tinypool, zod 3→4, @nestjs/cli 11→12) or upstream prisma changes
+  (forbidden here). The runner gained an `audit` subcommand (`node <npm-cli.js> audit --json
+  --audit-level=moderate`), root script `audit` points at it, and `.sca-baseline` carries the accepted
+  advisory IDs (`# justification #issue`; issues to be filed → `#tbd`). Consumer interface unchanged.
+- **Task 2 (postcss override):** `overrides.postcss ^8.5.23` kept — in-range 8.x bump clearing a real
+  moderate+ advisory (evidence in task-2 report §5).
