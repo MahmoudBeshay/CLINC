@@ -4,6 +4,7 @@ import { INestApplication } from '@nestjs/common';
 import { createTestApp, request as Request } from './helpers/test-app';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { StaffRole } from '@prisma/client';
+import { NoneSmsSender } from '../src/notifications/sms.sender';
 
 /**
  * E-prescription (Phase 2, Task 5; one prescription per visit):
@@ -238,5 +239,30 @@ describe('e-prescription: one per visit, doctor-only writes, locked after comple
       lines: [{ ...LINE_A, medication: 'x'.repeat(201) }],
     });
     expect(res.status).toBe(400);
+  });
+
+  it('a patient token is rejected on the rx GET by the staff guard (type claim) -> 401', async () => {
+    // A REAL patient JWT is obtained through the OTP flow for a fresh phone
+    // (docs/03-workflows.md W3: identity is created lazily on first verify; the
+    // none SMS provider records the code in its outbox). The print page
+    // (apps/web .../rx) calls this staff-guarded GET, so this pins that a
+    // patient-typed token can never reach it.
+    const phone = '+201044455567';
+    NoneSmsSender.outbox.length = 0;
+    const req = await Request(app.getHttpServer())
+      .post('/api/v1/auth/patient/otp/request')
+      .send({ phone });
+    expect(req.status).toBe(200);
+    const last = NoneSmsSender.outbox[NoneSmsSender.outbox.length - 1];
+    const m = last?.text.match(/(\d{6})/);
+    if (!m) throw new Error('no 6-digit code in outbox: ' + JSON.stringify(last));
+    const ver = await Request(app.getHttpServer())
+      .post('/api/v1/auth/patient/otp/verify')
+      .send({ phone, code: m[1] });
+    expect(ver.status).toBe(201);
+
+    const res = await getRx(ver.body.data.access, mainVisitId);
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('unauthorized');
   });
 });

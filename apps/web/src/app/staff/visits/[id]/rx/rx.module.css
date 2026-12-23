@@ -1,0 +1,156 @@
+/*
+ * Prescription print view (Phase 2, Task 15).
+ * A4-ready sheet: white card on screen; on print the staff layout chrome
+ * (header + navs) is hidden, the sheet goes edge-to-edge, and the table
+ * fits A4 width. Logical properties only (RTL flips automatically).
+ */
+
+.shell {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 794px; /* A4 width at 96dpi */
+  margin-inline: auto;
+  padding: var(--space-4);
+}
+
+.sheet {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+  padding: var(--space-8);
+  color: var(--color-text);
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  border-block-end: 2px solid var(--color-text);
+  padding-block-end: var(--space-3);
+  margin-block-end: var(--space-5);
+}
+
+.clinicName {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.rxTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.date {
+  font-size: 14px;
+}
+
+.meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-6);
+  margin-block-end: var(--space-5);
+  font-size: 14px;
+}
+
+.metaLabel {
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.rxNotes {
+  font-size: 14px;
+  margin-block-end: var(--space-4);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table th,
+.table td {
+  padding: var(--space-2) var(--space-3);
+  border-block-end: 1px solid var(--color-border);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table th {
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  border-block-end: 2px solid var(--color-text);
+}
+
+/* Keep the wide column from clipping: medication gets the slack. */
+.table td:first-child {
+  min-width: 160px;
+}
+
+.signature {
+  display: flex;
+  justify-content: flex-end; /* logical: right in LTR, left in RTL */
+  margin-block-start: var(--space-8);
+}
+
+.signatureBox {
+  width: 260px;
+  text-align: center;
+  font-size: 14px;
+}
+
+.signatureLine {
+  border-block-end: 1px solid var(--color-text);
+  margin-block-end: var(--space-2);
+}
+
+.signatureLabel {
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.status {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  margin-inline: auto;
+  padding: var(--space-8);
+  max-width: 794px;
+  width: 100%;
+}
+
+/* ---- Print ------------------------------------------------------------ */
+@page {
+  size: A4;
+  margin: 14mm;
+}
+
+@media print {
+  /* Everything that must reach GLOBAL elements (the layout's header/navs,
+     the page background) is injected from the page component as a <style>
+     tag — CSS modules forbid non-local selectors in this file. What remains
+     here only styles this page's own classes. */
+
+  .shell {
+    padding: 0;
+    max-width: none;
+    gap: 0;
+  }
+
+  .sheet {
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
+  }
+
+  .noPrint {
+    display: none !important;
+  }
+}
