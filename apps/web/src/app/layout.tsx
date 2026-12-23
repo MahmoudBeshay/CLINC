@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import type { Locale } from '@/lib/i18n';
 import { LanguageProvider } from '@/lib/language-provider';
+import '@/styles/globals.css';
 
 export const metadata: Metadata = {
   title: 'Clinic Management',
@@ -12,7 +13,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const locale: Locale = 'ar';
   return (
     <html lang={locale} dir={locale === 'ar' ? 'rtl' : 'ltr'}>
-      <body style={{ margin: 0, fontFamily: 'system-ui, sans-serif' }}>
+      <body>
         <LanguageProvider>{children}</LanguageProvider>
       </body>
     </html>

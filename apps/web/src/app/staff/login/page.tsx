@@ -38,41 +38,63 @@ export default function StaffLoginPage() {
   }
 
   return (
-    <form onSubmit={onSubmit} style={{ maxWidth: 320, display: 'grid', gap: 12 }}>
-      <h2>{t('signIn')}</h2>
-      <input
-        type="tel"
-        placeholder={t('phone')}
-        value={phone}
-        onChange={(e) => setPhone(e.target.value)}
-        required
-        autoComplete="tel"
-      />
-      <input
-        type="password"
-        placeholder={t('password')}
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        required
-        autoComplete="current-password"
-      />
-      {needTotp && (
-        <input
-          type="text"
-          inputMode="numeric"
-          placeholder="TOTP"
-          value={totpCode}
-          onChange={(e) => setTotpCode(e.target.value)}
-          required
-        />
-      )}
-      <button type="submit" disabled={busy}>
-        {busy ? '…' : t('signIn')}
-      </button>
-      {error && <p style={{ color: 'crimson', fontSize: 13 }}>{error}</p>}
-      <p style={{ fontSize: 12, opacity: 0.7 }}>
-        Dev seed: +201001000002 (branch admin A) · Dev-Only-Password-123!
-      </p>
-    </form>
+    <div className="center">
+      <form onSubmit={onSubmit} className="card" style={{ width: 'min(340px, 100%)', display: 'grid', gap: 'var(--space-3)' }}>
+        <h2>{t('signIn')}</h2>
+        <div>
+          <label className="label" htmlFor="staff-phone">
+            {t('phone')}
+          </label>
+          <input
+            id="staff-phone"
+            className="input"
+            type="tel"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            required
+            autoComplete="tel"
+          />
+        </div>
+        <div>
+          <label className="label" htmlFor="staff-password">
+            {t('password')}
+          </label>
+          <input
+            id="staff-password"
+            className="input"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            autoComplete="current-password"
+          />
+        </div>
+        {needTotp && (
+          <div>
+            <label className="label" htmlFor="staff-totp">
+              TOTP
+            </label>
+            <input
+              id="staff-totp"
+              className="input"
+              type="text"
+              inputMode="numeric"
+              value={totpCode}
+              onChange={(e) => setTotpCode(e.target.value)}
+              required
+            />
+          </div>
+        )}
+        <button className="btn btn-primary btn-block" type="submit" disabled={busy}>
+          {busy ? '…' : t('signIn')}
+        </button>
+        {error && (
+          <p className="text-danger small" role="alert">
+            {error}
+          </p>
+        )}
+        <p className="tiny muted">Dev seed: +201001000002 (branch admin A) · Dev-Only-Password-123!</p>
+      </form>
+    </div>
   );
 }

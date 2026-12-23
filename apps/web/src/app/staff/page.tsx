@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/language-provider';
@@ -51,19 +52,33 @@ export default function StaffDashboardPage() {
   if (!me) return <p>Loading…</p>;
 
   return (
-    <main style={{ display: 'grid', gap: 16, maxWidth: 560 }}>
-      <div>
-        <h2>{t('staffPortal')}</h2>
+    <main className="page">
+      <div className="card">
+        <h2 className="card-title">{t('staffPortal')}</h2>
         <p>
           {me.id} · role: <strong>{me.role}</strong>
         </p>
       </div>
-      <section>
-        <h3>Branches</h3>
+      <section className="card">
+        <h3 className="card-title">{t('actions')}</h3>
+        <div style={{ display: 'grid', gap: 'var(--space-2)' }}>
+          <Link className="btn" href="/staff/dashboard">
+            {t('dashboard')}
+          </Link>
+          <Link className="btn" href="/staff/labs">
+            {t('labs')}
+          </Link>
+          <Link className="btn" href="/staff/catalog">
+            {t('catalog')}
+          </Link>
+        </div>
+      </section>
+      <section className="card">
+        <h3 className="card-title">Branches</h3>
         {branches.length === 0 ? (
-          <p style={{ opacity: 0.7 }}>—</p>
+          <p className="muted">—</p>
         ) : (
-          <ul>
+          <ul style={{ display: 'grid', gap: 'var(--space-1)' }}>
             {branches.map((b) => (
               <li key={b.id}>
                 {b.name}
@@ -74,6 +89,7 @@ export default function StaffDashboardPage() {
         )}
       </section>
       <button
+        className="btn"
         onClick={() => {
           clearAccessToken();
           router.replace('/staff/login');
