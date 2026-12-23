@@ -214,7 +214,7 @@ export interface Prescription {
   lines: RxLine[];
 }
 
-// ---------- Labs (Phase 2, Tasks 6/7) ------------------------------------
+// ---------- Labs (Phase 2, Tasks 6/7/8/14) --------------------------------
 
 /** GET /lab-tests row (catalog, clinic-wide; price is a string). */
 export interface LabTest {
@@ -225,6 +225,15 @@ export interface LabTest {
   resultType: 'NUMERIC' | 'TEXT';
   unit: string | null;
   active: boolean;
+}
+
+/** LabResultDto: valueNumeric is a STRING (numeric money rule). */
+export interface LabResult {
+  valueNumeric: string | null;
+  valueText: string | null;
+  enteredBy: string;
+  enteredAt: string;
+  source: string;
 }
 
 /** POST /labs/orders response (201). */
@@ -238,7 +247,29 @@ export interface LabOrder {
   createdAt: string;
   test?: LabTest;
   patientName?: string;
-  result?: { valueNumeric: string | null; valueText: string | null } | null;
+  result?: LabResult | null;
+}
+
+/** GET /labs/queue?status= row (LabOrderDto with test + patientName + result). */
+export type LabQueueOrder = LabOrder;
+
+/** POST /lab-tests input — price is a NUMBER on the wire (string in responses). */
+export interface CreateLabTestInput {
+  nameAr: string;
+  nameEn: string;
+  price: number;
+  resultType: LabTest['resultType'];
+  unit?: string;
+}
+
+/** PATCH /lab-tests/{id} input — partial; active:false is deactivation (no delete). */
+export interface UpdateLabTestInput {
+  nameAr?: string;
+  nameEn?: string;
+  price?: number;
+  resultType?: LabTest['resultType'];
+  unit?: string;
+  active?: boolean;
 }
 
 // ---------- Patient 360 timeline (Phase 2, Task 9) ------------------------
@@ -379,6 +410,46 @@ export async function orderLab(visitId: string, labTestId: string): Promise<LabO
   const res = await apiFetch<{ data: LabOrder }>('/labs/orders', {
     method: 'POST',
     body: JSON.stringify({ visitId, labTestId }),
+  });
+  return res.data;
+}
+
+/** GET /labs/queue?status=ordered|result_ready — branch-scoped server-side (FIFO). */
+export async function labQueue(status: 'ordered' | 'result_ready'): Promise<LabQueueOrder[]> {
+  const res = await apiFetch<{ data: LabQueueOrder[] }>(`/labs/queue?status=${status}`);
+  return res.data;
+}
+
+/**
+ * POST /labs/orders/{id}/result (201, refreshed order). Send the ONE field
+ * matching test.resultType: { valueNumeric } or { valueText } — the server
+ * 422s a mismatch (lab_result_type_mismatch).
+ */
+export async function enterLabResult(
+  orderId: string,
+  input: { valueNumeric?: number; valueText?: string }
+): Promise<LabQueueOrder> {
+  const res = await apiFetch<{ data: LabQueueOrder }>(`/labs/orders/${orderId}/result`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+/** POST /lab-tests — SA/BA only (API-enforced). 409 lab_test_name_taken. */
+export async function createLabTest(input: CreateLabTestInput): Promise<LabTest> {
+  const res = await apiFetch<{ data: LabTest }>('/lab-tests', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+/** PATCH /lab-tests/{id} — SA/BA only. 404 lab_test_not_found. */
+export async function updateLabTest(id: string, input: UpdateLabTestInput): Promise<LabTest> {
+  const res = await apiFetch<{ data: LabTest }>(`/lab-tests/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
   });
   return res.data;
 }
