@@ -13,7 +13,7 @@
 //   trivy-fs    Trivy filesystem scan: lockfile vulns + committed secrets (MEDIUM+)
 //   trivy-image <image...>  (Task 9)
 //   dast        (Task 8)
-//   load        (Task 7)
+//   load        k6 availability load smoke (e2e/load/smoke.js, docker grafana/k6)
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -24,6 +24,10 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const IMAGES = {
   semgrep: 'semgrep/semgrep:latest',
   trivy: 'aquasec/trivy:latest',
+  // docs 09 lists "ahmeto/k6", but that image does not exist on Docker Hub
+  // (pull denied, verified 2026-12-23); loadimpact/k6 is deprecated in favor
+  // of grafana/k6. Docs 09 should be updated to match (design doc — needs review).
+  k6: 'grafana/k6:latest',
 };
 
 // Explicit src dirs to SAST (excludes generated code, tests, config).
@@ -32,19 +36,31 @@ const SRC_DIRS = ['apps/api/src', 'apps/web/src', 'packages/shared/src'];
 const SEMGREP_EXCLUDES = 'node_modules,dist,.next,graphify-out,e2e/reports';
 const TRIVY_SKIP_DIRS = 'node_modules,graphify-out';
 
-const STUBS = new Set(['trivy-image', 'dast', 'load']);
-const COMMANDS = new Set(['audit', 'sast', 'trivy-fs', ...STUBS]);
+const STUBS = new Set(['trivy-image', 'dast']);
+const COMMANDS = new Set(['audit', 'sast', 'trivy-fs', 'load', ...STUBS]);
 
 /**
- * Spawn `docker run --rm -v <root>:/repo -w /repo <image> <args...>`,
+ * Spawn `docker run --rm [-e VAR=... ...] [-v EXTRA ...] [--add-host host-gateway] -v <root>:/repo -w /repo <image> <args...>`,
  * streaming stdout/stderr and resolving with the scanner's exit code.
  * No shell is involved — no path interpolation risk.
  */
-function dockerRun(image, args) {
+function dockerRun(image, args, { env = [], volumes = [], hostGateway = false } = {}) {
   return new Promise((resolve) => {
     const child = spawn(
       'docker',
-      ['run', '--rm', '-v', `${REPO_ROOT}:/repo`, '-w', '/repo', image, ...args],
+      [
+        'run',
+        '--rm',
+        ...env.flatMap((value) => ['-e', value]),
+        ...volumes.flatMap((value) => ['-v', value]),
+        ...(hostGateway ? ['--add-host', 'host.docker.internal:host-gateway'] : []),
+        '-v',
+        `${REPO_ROOT}:/repo`,
+        '-w',
+        '/repo',
+        image,
+        ...args,
+      ],
       { stdio: 'inherit' }
     );
     child.on('error', (err) => {
@@ -229,6 +245,26 @@ async function audit() {
   return 1;
 }
 
+/**
+ * Load gate: k6 availability smoke (docs 08 §5: p95 < 300 ms). The script is
+ * mounted read-only (the k6 image has ENTRYPOINT "k6"); BASE_URL is injected so the
+ * script itself carries no target and no secrets. k6 exits non-zero on a
+ * threshold breach or a setup() failure — that IS the gate result.
+ *
+ * The k6 container's `localhost` is the container itself, so host-local targets
+ * are routed through host.docker.internal (host-gateway) — the same command then
+ * works on Windows (Docker Desktop) and on CI (ubuntu).
+ */
+async function load() {
+  const baseUrl = process.env.BASE_URL || 'http://localhost:3001';
+  const target = baseUrl.replace(/localhost/g, 'host.docker.internal');
+  return dockerRun(IMAGES.k6, ['run', '/scripts/smoke.js'], {
+    env: [`BASE_URL=${target}`],
+    volumes: [`${path.join(REPO_ROOT, 'e2e', 'load')}:/scripts:ro`],
+    hostGateway: true,
+  });
+}
+
 function usage() {
   console.error(
     `Usage: node scripts/security-gates.mjs <audit|sast|trivy-fs|trivy-image|dast|load>`
@@ -238,7 +274,7 @@ function usage() {
   console.error('  trivy-fs     Trivy lockfile-vuln + secret scan of the working tree');
   console.error('  trivy-image  Trivy image scan (Task 9)');
   console.error('  dast         ZAP baseline DAST (Task 8)');
-  console.error('  load         k6 load smoke (Task 7)');
+  console.error('  load         k6 availability load smoke (e2e/load/smoke.js)');
 }
 
 async function main() {
@@ -251,7 +287,7 @@ async function main() {
     console.error(`security-gates: ${cmd} not implemented yet`);
     process.exit(2);
   }
-  const runners = { audit, sast, 'trivy-fs': trivyFs };
+  const runners = { audit, sast, 'trivy-fs': trivyFs, load };
   process.exit(await runners[cmd]());
 }
 
