@@ -49,46 +49,64 @@ export default function PatientLoginPage() {
   }
 
   return (
-    <div style={{ maxWidth: 320, display: 'grid', gap: 16 }}>
-      <form onSubmit={sendCode} style={{ display: 'grid', gap: 12 }}>
-        <h2>
-          {t('patientPortal')} — {t('signIn')}
-        </h2>
-        <input
-          type="tel"
-          placeholder={t('phone')}
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          required
-          autoComplete="tel"
-          disabled={waiting}
-        />
-        <button type="submit" disabled={busy || waiting}>
-          {busy ? '…' : t('sendCode')}
-        </button>
-      </form>
-
-      {waiting && (
-        <form onSubmit={onSubmit} style={{ display: 'grid', gap: 12 }}>
-          <input
-            type="text"
-            inputMode="numeric"
-            maxLength={6}
-            placeholder={t('code')}
-            value={code}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-            required
-          />
-          <button type="submit" disabled={busy || code.length !== 6}>
-            {busy ? '…' : t('verify')}
+    <div className="center">
+      <div className="card" style={{ width: 'min(340px, 100%)', display: 'grid', gap: 'var(--space-4)' }}>
+        <form onSubmit={sendCode} style={{ display: 'grid', gap: 'var(--space-3)' }}>
+          <h2>
+            {t('patientPortal')} — {t('signIn')}
+          </h2>
+          <div>
+            <label className="label" htmlFor="patient-phone">
+              {t('phone')}
+            </label>
+            <input
+              id="patient-phone"
+              className="input"
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              required
+              autoComplete="tel"
+              disabled={waiting}
+            />
+          </div>
+          <button className="btn btn-primary btn-block" type="submit" disabled={busy || waiting}>
+            {busy ? '…' : t('sendCode')}
           </button>
         </form>
-      )}
 
-      {error && <p style={{ color: 'crimson', fontSize: 13 }}>{error}</p>}
-      <p style={{ fontSize: 12, opacity: 0.7 }}>
-        Dev: use the DEV_OTP code from .env (123456 by default) — no real SMS in dev.
-      </p>
+        {waiting && (
+          <form onSubmit={onSubmit} style={{ display: 'grid', gap: 'var(--space-3)' }}>
+            <div>
+              <label className="label" htmlFor="patient-code">
+                {t('code')}
+              </label>
+              <input
+                id="patient-code"
+                className="input"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                required
+              />
+            </div>
+            <button className="btn btn-primary btn-block" type="submit" disabled={busy || code.length !== 6}>
+              {busy ? '…' : t('verify')}
+            </button>
+          </form>
+        )}
+
+        {error && (
+          <p className="text-danger small" role="alert">
+            {error}
+          </p>
+        )}
+        <p className="tiny muted">
+          Dev: use the DEV_OTP code from .env (123456 by default) — no real SMS in dev.
+        </p>
+      </div>
     </div>
   );
 }

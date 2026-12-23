@@ -146,60 +146,90 @@ export default function PatientPortalPage() {
   const visible = appointments.filter((a) => a.status !== 'CANCELLED' || a.slotStart > new Date().toISOString());
 
   return (
-    <main style={{ display: 'grid', gap: 24, maxWidth: 640 }}>
-      <section>
-        <h2>{t('profile')}</h2>
+    <main className="page">
+      <section className="card">
+        <h2 className="card-title">{t('profile')}</h2>
         <p>
           {me.fullNameAr} · {me.mobile}
         </p>
-        <p style={{ fontSize: 13, opacity: 0.8 }}>
+        <p className="small muted">
           {t('bloodType')}: {me.bloodType ?? t('none')} · {t('allergies')}:{' '}
           {me.allergies ?? t('none')}
         </p>
       </section>
 
-      <section>
-        <h2>{t('bookAppointment')}</h2>
-        <div style={{ display: 'grid', gap: 12, maxWidth: 360 }}>
-          <select value={branchId} onChange={(e) => void onBranch(e.target.value)} required>
-            <option value="" disabled>
+      <section className="card">
+        <h2 className="card-title">{t('bookAppointment')}</h2>
+        <div style={{ display: 'grid', gap: 'var(--space-3)', maxWidth: 360 }}>
+          <div>
+            <label className="label" htmlFor="book-branch">
               {t('branch')}
-            </option>
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-          {branchId && (
-            <select value={doctorId} onChange={(e) => void onDoctor(e.target.value)} required>
+            </label>
+            <select
+              id="book-branch"
+              className="input"
+              value={branchId}
+              onChange={(e) => void onBranch(e.target.value)}
+              required
+            >
               <option value="" disabled>
-                {t('doctor')}
+                {t('branch')}
               </option>
-              {doctors.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.fullName}
-                  {d.specialty ? ` — ${d.specialty}` : ''}
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
                 </option>
               ))}
             </select>
+          </div>
+          {branchId && (
+            <div>
+              <label className="label" htmlFor="book-doctor">
+                {t('doctor')}
+              </label>
+              <select
+                id="book-doctor"
+                className="input"
+                value={doctorId}
+                onChange={(e) => void onDoctor(e.target.value)}
+                required
+              >
+                <option value="" disabled>
+                  {t('doctor')}
+                </option>
+                {doctors.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.fullName}
+                    {d.specialty ? ` — ${d.specialty}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
           {doctorId && (
-            <input
-              type="date"
-              min={today}
-              max={maxDate}
-              value={date}
-              onChange={(e) => void onDate(e.target.value)}
-              required
-            />
+            <div>
+              <label className="label" htmlFor="book-date">
+                {t('date')}
+              </label>
+              <input
+                id="book-date"
+                className="input"
+                type="date"
+                min={today}
+                max={maxDate}
+                value={date}
+                onChange={(e) => void onDate(e.target.value)}
+                required
+              />
+            </div>
           )}
           {date && doctorId && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {slots.length === 0 && <span style={{ opacity: 0.7 }}>{t('noSlots')}</span>}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+              {slots.length === 0 && <span className="muted">{t('noSlots')}</span>}
               {slots.map((s) => (
                 <button
                   key={s.start}
+                  className="btn"
                   disabled={!s.available || busy}
                   onClick={() => void book(s)}
                   title={new Date(s.start).toLocaleString()}
@@ -213,29 +243,48 @@ export default function PatientPortalPage() {
         </div>
       </section>
 
-      <section>
-        <h2>{t('myAppointments')}</h2>
+      <section className="card">
+        <h2 className="card-title">{t('myAppointments')}</h2>
         {visible.length === 0 ? (
-          <p style={{ opacity: 0.7 }}>{t('none')}</p>
+          <p className="muted">{t('none')}</p>
         ) : (
-          <ul>
-            {visible.map((a) => (
-              <li key={a.id}>
-                {ARABIC_DAYS[new Date(a.slotStart).getDay()]}{' '}
-                {new Date(a.slotStart).toLocaleString()} — {a.status}
-                {a.status === 'SCHEDULED' && (
-                  <button style={{ marginLeft: 8 }} onClick={() => void cancel(a.id)}>
-                    {t('cancel')}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t('date')}</th>
+                <th>{t('status')}</th>
+                <th>{t('actions')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((a) => (
+                <tr key={a.id}>
+                  <td>
+                    {ARABIC_DAYS[new Date(a.slotStart).getDay()]} {new Date(a.slotStart).toLocaleString()}
+                  </td>
+                  <td>{a.status}</td>
+                  <td>
+                    {a.status === 'SCHEDULED' && (
+                      <button className="btn btn-danger" onClick={() => void cancel(a.id)}>
+                        {t('cancel')}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </section>
 
-      {message && <p style={{ fontSize: 13 }}>{message === '✓' ? '✓' : message}</p>}
-      <button onClick={() => { clearPatientToken(); router.replace('/patient/login'); }}>
+      {message && <p className="small">{message === '✓' ? '✓' : message}</p>}
+      <button
+        className="btn"
+        onClick={() => {
+          clearPatientToken();
+          router.replace('/patient/login');
+        }}
+      >
         {t('signOut')}
       </button>
     </main>
