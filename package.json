@@ -23,7 +23,8 @@
     "db:up": "docker-compose up -d postgres minio",
     "db:down": "docker-compose down",
     "db:migrate": "npm run prisma:migrate -w @cms/api",
-    "db:seed": "npm run prisma:seed -w @cms/api"
+    "db:seed": "npm run prisma:seed -w @cms/api",
+    "db:reset": "npm run db:reset -w @cms/api"
   },
   "devDependencies": {
     "@eslint/js": "^9.30.0",
