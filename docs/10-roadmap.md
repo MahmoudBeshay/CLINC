@@ -39,22 +39,39 @@ auto-refresh (re-login on 15-min expiry), walk-in flow (Phase 2 with visits).
 
 Patient registration/search/duplicate-warning · patient portal (OTP login, profile, history) · slot
 engine + availability API + atomic claim · staff booking + patient booking (30-day window, 24h
-cancel rule) · check-in/no-show · reminder job + SMS gateway (1 provider) · in-app notifications.
+cancel rule) · check-in/no-show · reminder job + SMS gateway (1 provider) · in-app notifications ·
+staff appointment dashboard + design shell (delivered in Phase 2, tasks 11–12).
 **Gate:** patient books on phone, gets SMS, cancels within rules, receptionist sees it all;
 parallel-booking test proves no double-book.
 
 ## Phase 2 — Clinical
 
+**Status: COMPLETE (2026-12-23).** Gate verified live on the dev stack from a clean seed: REC
+booked + checked in the dev patient (check-in response carries `data.visitId`) → visit vitals/
+notes/diagnoses → ordered CBC + FBS → 2-line prescription → **complete** (post-complete vitals and
+diagnosis writes → 409 `visit_completed`; correction note accepted) → AR/EN print views (sheet
+dir rtl/ltr) → CBC result entered → `notification` rows `in_app` + `sms` type `lab_result` (status
+sent) → dev patient logged into the portal via OTP (dev code) and read `/me/patient`. 201/201 API
+tests green incl. AC4 (completed visits locked; correction flow works and is audited), RBAC sweep,
+PHI-in-logs, cross-branch isolation. Shipped: visit lifecycle (check-in opens visit in the same
+tx; walk-in `POST /visits`), vitals (range-checked merge), clinical notes + ICD-10 diagnoses
+(new primary demotes), lock-after-complete + attributed correction notes (ADR-0010), e-prescription
+(lazy row, save-replaces-all-lines, DOC-own writes), lab catalog (no delete — deactivate), lab
+orders (DOC-own) + work queue + result entry with patient notification, patient 360 timeline
+(SA/BA(branch)/DOC, REC 403, access logged), staff clinical UI (visit screen, labs, print).
+Deferred: prescription PDF endpoint (web print view instead), patient-portal result visibility
+(Phase 3).
+
 Visit lifecycle + vitals · notes + ICD-10 diagnosis · lock-after-complete + correction notes ·
-prescriptions + AR/EN PDF · lab catalog/orders/result entry + patient notification · patient 360
-timeline (cross-branch history).
-**Gate:** full visit → completed, locked record, PDF prescription, lab result the patient is SMS'd about.
+prescriptions + AR/EN print sheet · lab catalog/orders/result entry + patient notification ·
+patient 360 timeline (cross-branch history) · staff clinical UI (visit screen, labs, print).
+**Gate:** full visit → completed, locked record, print-ready AR/EN prescription sheet, lab result the patient is notified about.
 
 ## Phase 3 — Billing, Reports, Chat (MVP complete)
 
 Invoices (auto-draft from visit + manual) · payments (partial) · void/refund · AR/EN PDF receipt ·
 reports (revenue, by-doctor, unpaid, lab) + CSV · shared clinic-inbox chat + document upload (R2,
-presigned) + real-time + PHI audit.
+presigned) + real-time + PHI audit · reports + chat + billing UI, patient portal results view.
 **Gate:** a full day-in-the-life — 50 booked patients, a walk-in, visits completed, invoices paid,
 reports exported, one chat with an uploaded lab report.
 

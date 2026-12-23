@@ -6,7 +6,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { AppointmentSource, AppointmentStatus, Prisma } from '@prisma/client';import { PrismaService } from '../prisma/prisma.service';
+import { AppointmentSource, AppointmentStatus, Prisma, VisitStatus } from '@prisma/client';import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { BranchScopeService, StaffPrincipal } from '../rbac/branch-scope.service';
 import { SlotsService } from '../slots/slots.service';
@@ -185,14 +185,45 @@ export class AppointmentsService {
       throw this.invalidTransition();
     }
 
-    const updated = await this.prisma.appointment.update({
-      where: { id },
-      data: {
-        status: to,
-        cancelReason: to === AppointmentStatus.CANCELLED ? body.cancelReason ?? null : undefined,
-        cancelBy: to === AppointmentStatus.CANCELLED ? principal.userId : undefined,
-      },
-    });
+    // Phase 2 (Task 2): check-in opens the visit in the same transaction.
+    // The unique visit.appointment_id index is the double-check-in guarantee:
+    // a racing second check-in fails visit.create with P2002 -> 409 below.
+    let updated;
+    let visitId: string | null = null;
+    try {
+      ({ updated, visitId } = await this.prisma.$transaction(async (tx) => {
+        const upd = await tx.appointment.update({
+          where: { id },
+          data: {
+            status: to,
+            cancelReason: to === AppointmentStatus.CANCELLED ? body.cancelReason ?? null : undefined,
+            cancelBy: to === AppointmentStatus.CANCELLED ? principal.userId : undefined,
+          },
+        });
+        let vid: string | null = null;
+        if (to === AppointmentStatus.CHECKED_IN) {
+          const visit = await tx.visit.create({
+            data: {
+              appointmentId: upd.id,
+              branchId: upd.branchId,
+              patientId: upd.patientId,
+              doctorId: upd.doctorId,
+              status: VisitStatus.IN_PROGRESS,
+              startedAt: now,
+            },
+          });
+          vid = visit.id;
+        }
+        return { updated: upd, visitId: vid };
+      }));
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new ConflictException({
+          error: { code: 'visit_already_exists', message: 'A visit for this appointment already exists' },
+        });
+      }
+      throw e;
+    }
 
     if (to === AppointmentStatus.CANCELLED) {
       // A cancelled appointment must not be reminded: drop the queued job.
@@ -231,7 +262,9 @@ export class AppointmentsService {
       before: { status: appt.status },
       after: { status: to },
     });
-    return updated;
+    // Task 12: the check-in response carries the new visit id so the dashboard
+    // can link the row to /staff/visits/{visitId} without an extra fetch.
+    return visitId ? { ...updated, visitId } : updated;
   }
 
   // ---------- lists (Task 9) ----------
@@ -275,7 +308,13 @@ export class AppointmentsService {
     const data = await this.prisma.appointment.findMany({
       where,
       orderBy: { slotStart: 'asc' },
-      include: { patient: { select: { fullNameAr: true, mobile: true } } },
+      include: {
+        patient: { select: { fullNameAr: true, mobile: true } },
+        // Task 12 dashboard: doctor name column + DOC self-filter (userId);
+        // linked visit id powers the Open-visit link for checked-in rows.
+        doctor: { select: { userId: true, user: { select: { fullName: true } } } },
+        visit: { select: { id: true } },
+      },
     });
     return { data };
   }

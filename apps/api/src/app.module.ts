@@ -11,8 +11,10 @@ import { DoctorsModule } from './doctors/doctors.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { PatientsModule } from './patients/patients.module';
 import { AppointmentsModule } from './appointments/appointments.module';
+import { VisitsModule } from './visits/visits.module';
 import { JobsModule } from './jobs/jobs.module';
 import { CatalogModule } from './catalog/catalog.module';
+import { LabsModule } from './labs/labs.module';
 
 @Module({
   imports: [
@@ -30,8 +32,10 @@ import { CatalogModule } from './catalog/catalog.module';
     NotificationsModule,
     PatientsModule,
     AppointmentsModule,
+    VisitsModule,
     JobsModule,
     CatalogModule,
+    LabsModule,
   ],
 })
 export class AppModule {}

@@ -105,6 +105,13 @@ describe('appointment lists (staff branch-scoped, patient self-scoped)', () => {
     expect(ids).toContain('ls-a1'); // today + 5h, branch A
     expect(ids).not.toContain('ls-a2'); // +30h -> tomorrow
     expect(ids).not.toContain('ls-b1'); // other branch
+
+    // Task 12 dashboard: rows carry the doctor name (column + DOC self-filter)
+    // and the linked visit id (Open-visit link for already-checked-in rows).
+    const a1 = res.body.data.find((x: { id: string }) => x.id === 'ls-a1');
+    expect(a1.doctor).toMatchObject({ userId: 'ls-doc-user' });
+    expect(a1.doctor.user.fullName).toBe('Dr L');
+    expect(a1.visit).toBeNull(); // scheduled, no visit yet
   });
 
   it('patient GET /me/appointments returns only own appointments (crafted patientId ignored)', async () => {

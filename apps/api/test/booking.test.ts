@@ -129,7 +129,9 @@ describe('booking with atomic slot claim', () => {
   });
 
   it('a slot outside the 30-day window is 422 date_out_of_window', async () => {
-    const res = await book(tokens['bk-recept-a'], staffBody({ slotStart: '2027-01-21T06:00:00.000Z' }));
+    // Window is [today, today+30] Cairo days; computed at run time (+45d), was hardcoded '2027-01-21'.
+    const outOfWindow = new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10);
+    const res = await book(tokens['bk-recept-a'], staffBody({ slotStart: `${outOfWindow}T06:00:00.000Z` }));
     expect(res.status).toBe(422);
     expect(res.body.error.code).toBe('date_out_of_window');
   });
