@@ -66,8 +66,8 @@ export default function PatientPortalPage() {
     }
     (async () => {
       try {
-        const profile = await patientApiFetch<PatientProfile>('/me/patient');
-        setMe(profile);
+        const profile = await patientApiFetch<{ data: PatientProfile }>('/me/patient');
+        setMe(profile.data);
         const br = await patientApiFetch<{ data: Branch[] }>('/branches');
         setBranches(br.data);
         await loadMine();
