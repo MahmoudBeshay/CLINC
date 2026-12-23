@@ -4,7 +4,8 @@
   "version": "0.0.0",
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "e2e"
   ],
   "engines": {
     "node": ">=22"
@@ -24,7 +25,8 @@
     "db:down": "docker-compose down",
     "db:migrate": "npm run prisma:migrate -w @cms/api",
     "db:seed": "npm run prisma:seed -w @cms/api",
-    "db:reset": "npm run db:reset -w @cms/api"
+    "db:reset": "npm run db:reset -w @cms/api",
+    "e2e": "npm run test:e2e -w @cms/e2e"
   },
   "devDependencies": {
     "@eslint/js": "^9.30.0",
