@@ -43,5 +43,12 @@ module.exports = tseslint.config(
     languageOptions: {
       globals: { ...globals.browser },
     },
+  },
+  {
+    // k6 load scripts: __ENV is a k6 runtime global and console output is the
+    // standard k6 reporting style (smoke.js runs in the k6 image, not Node).
+    files: ['e2e/load/*.js'],
+    languageOptions: { globals: { __ENV: 'readonly' } },
+    rules: { 'no-console': 'off' },
   }
 );
