@@ -5,6 +5,7 @@ import { AppModule } from './app.module';
 import { envSchema } from './config/env';
 import { pinoHttp } from 'pino-http';
 import pino from 'pino';
+import { setupOpenApi } from './openapi';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: false });
@@ -38,6 +39,7 @@ async function bootstrap(): Promise<void> {
     })
   );
   app.enableShutdownHooks();
+  await setupOpenApi(app); // public GET /api/v1/openapi.json (ADR-0004 artifact)
 
   // Browser portal is cross-origin (web :3000 -> api :3001). Only the
   // configured WEB_URL origin is allowed; bearer auth needs no credentials.

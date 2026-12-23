@@ -4,6 +4,7 @@ import { AppModule } from '../../src/app.module';
 import { envSchema } from '../../src/config/env';
 import request from 'supertest';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { setupOpenApi } from '../../src/openapi';
 
 /**
  * Boots the full AppModule against cms_test.
@@ -22,6 +23,10 @@ export async function createTestApp(): Promise<{ app: INestApplication; prisma: 
     origin: (origin: string | undefined, cb: (e: Error | null, o?: string | boolean) => void) =>
       cb(null, origin === webUrl),
   });
+  // Mirror main.ts: the OpenAPI spec is public (tests may assert on it).
+  // Must be registered before init(): Nest installs a not-found middleware
+  // during init that would shadow any route registered afterwards.
+  await setupOpenApi(app);
   await app.init();
   const prisma = app.get(PrismaService);
   return { app, prisma };
