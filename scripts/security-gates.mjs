@@ -34,7 +34,11 @@ const IMAGES = {
 const SRC_DIRS = ['apps/api/src', 'apps/web/src', 'packages/shared/src'];
 
 const SEMGREP_EXCLUDES = 'node_modules,dist,.next,graphify-out,e2e/reports';
-const TRIVY_SKIP_DIRS = 'node_modules,graphify-out';
+// .superpowers: local SDD/agent workflow state (briefs, reports, review
+// diffs) — machine-local like graphify-out, gitignored, never committed.
+// Review diffs quote the synthetic fixture key from
+// scripts/security-gates.test.mjs, which the secret scanner would flag.
+const TRIVY_SKIP_DIRS = 'node_modules,graphify-out,.superpowers';
 
 const STUBS = new Set(['trivy-image', 'dast']);
 const COMMANDS = new Set(['audit', 'sast', 'trivy-fs', 'load', ...STUBS]);
