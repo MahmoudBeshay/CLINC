@@ -1,0 +1,9 @@
+# Semgrep SAST baseline (allowlist of excluded rule IDs).
+#
+# Policy (docs/09 "Security scanning", Phase 2.5): one rule ID per line; blank
+# lines and lines starting with # are ignored. Every entry MUST end with:
+#     # <justification> #<issue>
+# An unjustified entry is a review rejection. Prefer fixing findings over
+# allowlisting them; never blanket-ignore a whole directory or language.
+#
+# The file is currently EMPTY — zero baselined findings.
