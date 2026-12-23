@@ -3,11 +3,20 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, StaffRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { BranchScopeService, StaffPrincipal } from '../rbac/branch-scope.service';
-import { CreatePatientDto, UpdatePatientDto } from './patients.dto';
+import {
+  CreatePatientDto,
+  TimelineDiagnosisDto,
+  TimelineDto,
+  TimelineEntry,
+  TimelineNoteDto,
+  TimelineRxLineDto,
+  TimelineVitals,
+  UpdatePatientDto,
+} from './patients.dto';
 
 /**
  * Patients (docs/01-prd.md F1): global records — no branch_id. Staff access
@@ -148,6 +157,125 @@ export class PatientsService {
     return after;
   }
 
+  /**
+   * Patient 360 timeline (Task 9): GET /patients/{id}/timeline.
+   * Roles (guard): SA / BA / DOC — REC is 403. Patient-level 404 mirrors
+   * GET /patients/{id}: a BA sees the patient only if it is reachable via
+   * their branch (creator branch or an appointment there); SA and DOC read
+   * ANY patient (cross-branch read per docs/02 notes). Entry filtering:
+   * BA is restricted to their visible branches, SA/DOC see all branches.
+   * Entries: visit / lab / prescription, sorted by `at` DESC. Every
+   * successful staff GET is audited patient.timeline_viewed (ids only —
+   * no clinical content in the payload).
+   */
+  async timeline(principal: StaffPrincipal, id: string, ip?: string): Promise<TimelineDto> {
+    const patient = await this.prisma.patient.findUnique({ where: { id } });
+    if (!patient) throw this.notFound();
+
+    const unrestricted =
+      principal.role === StaffRole.SUPER_ADMIN || principal.role === StaffRole.DOCTOR;
+    if (!unrestricted) await this.assertPatientVisible(principal, patient.id);
+
+    const entryScope: { branchId?: { in: string[] } } =
+      unrestricted ? {} : { branchId: { in: principal.branchIds } };
+
+    const [visits, labOrders] = await Promise.all([
+      this.prisma.visit.findMany({
+        where: { patientId: id, ...entryScope },
+        include: {
+          diagnoses: { orderBy: { createdAt: 'asc' } },
+          clinicalNotes: { orderBy: { createdAt: 'asc' } },
+          doctor: { include: { user: { select: { fullName: true } } } },
+          prescription: {
+            include: {
+              lines: { orderBy: { createdAt: 'asc' } },
+              doctor: { include: { user: { select: { fullName: true } } } },
+            },
+          },
+        },
+      }),
+      this.prisma.labOrder.findMany({
+        where: { visit: { patientId: id }, ...entryScope },
+        include: { labTest: true, result: true },
+      }),
+    ]);
+
+    const entries: TimelineEntry[] = [];
+    for (const v of visits) {
+      entries.push({
+        kind: 'visit',
+        at: v.startedAt,
+        visitId: v.id,
+        branchId: v.branchId,
+        doctorName: v.doctor.user.fullName,
+        status: v.status,
+        vitals: mapTimelineVitals(v.vitals),
+        diagnoses: v.diagnoses.map(toTimelineDiagnosis),
+        notes: v.clinicalNotes.map(toTimelineNote),
+        appointmentId: v.appointmentId,
+      });
+      if (v.prescription) {
+        const p = v.prescription;
+        entries.push({
+          kind: 'prescription',
+          at: p.issuedAt ?? v.startedAt,
+          visitId: v.id,
+          doctorName: p.doctor.user.fullName,
+          lines: p.lines.map(toTimelineRxLine),
+          issuedAt: p.issuedAt,
+        });
+      }
+    }
+    for (const o of labOrders) {
+      entries.push({
+        kind: 'lab',
+        at: o.createdAt,
+        labOrderId: o.id,
+        testNameAr: o.labTest.nameAr,
+        testNameEn: o.labTest.nameEn,
+        status: o.status,
+        result: o.result
+          ? {
+              // fixed 2dp — Decimal.toString() normalizes trailing zeros away ("12.5")
+              valueNumeric: o.result.valueNumeric === null ? null : o.result.valueNumeric.toFixed(2),
+              valueText: o.result.valueText,
+              enteredBy: o.result.enteredBy,
+              enteredAt: o.result.enteredAt,
+              source: o.result.source,
+            }
+          : null,
+      });
+    }
+    entries.sort((a, b) => b.at.getTime() - a.at.getTime());
+
+    await this.audit.append({
+      action: 'patient.timeline_viewed',
+      actorId: principal.userId,
+      actorRole: principal.role,
+      entityType: 'patient',
+      entityId: id,
+      branchId: principal.branchIds[0] ?? null,
+      ip,
+      // ids only — clinical content (diagnoses, notes, values) never goes in the audit row
+      after: { entryIds: entries.map((e) => (e.kind === 'lab' ? e.labOrderId : e.visitId)) },
+    });
+
+    return {
+      patient: {
+        id: patient.id,
+        fullNameAr: patient.fullNameAr,
+        fullNameEn: patient.fullNameEn,
+        mobile: patient.mobile,
+        dob: patient.dob,
+        gender: patient.gender,
+        bloodType: patient.bloodType,
+        allergies: patient.allergies,
+        active: patient.active,
+      },
+      entries,
+    };
+  }
+
   // ---------- internals ----------
 
   private async findDuplicates(dto: CreatePatientDto) {
@@ -215,3 +343,42 @@ const pickAudited = (p: {
   allergies: p.allergies,
   active: p.active,
 });
+
+// ---------- timeline mappers (mirror the visits/labs DTO mappers, inlined —
+// no cross-module wiring for a single consumer) ----------
+
+function toTimelineDiagnosis(d: { id: string; text: string; icd10Code: string | null; isPrimary: boolean; createdAt: Date }): TimelineDiagnosisDto {
+  return { id: d.id, text: d.text, icd10Code: d.icd10Code, isPrimary: d.isPrimary, createdAt: d.createdAt };
+}
+
+function toTimelineNote(n: { id: string; type: string; body: string; authorId: string; createdAt: Date }): TimelineNoteDto {
+  return { id: n.id, type: n.type, body: n.body, authorId: n.authorId, createdAt: n.createdAt };
+}
+
+function toTimelineRxLine(l: {
+  medication: string;
+  dose: string;
+  route: string;
+  frequency: string;
+  duration: string;
+  notes: string | null;
+}): TimelineRxLineDto {
+  return { medication: l.medication, dose: l.dose, route: l.route, frequency: l.frequency, duration: l.duration, notes: l.notes ?? null };
+}
+
+/** visit.vitals JSON -> TimelineVitals (canonical stored keys only). */
+function mapTimelineVitals(raw: Prisma.JsonValue | null): TimelineVitals | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const v = raw as Record<string, unknown>;
+  const num = (x: unknown): number | undefined =>
+    typeof x === 'number' && Number.isFinite(x) ? x : undefined;
+  return {
+    temperatureC: num(v.temperatureC),
+    bpSystolic: num(v.bpSystolic),
+    bpDiastolic: num(v.bpDiastolic),
+    heartRate: num(v.heartRate),
+    weightKg: num(v.weightKg),
+    heightCm: num(v.heightCm),
+    spo2: num(v.spo2),
+  };
+}
