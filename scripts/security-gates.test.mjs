@@ -6,6 +6,9 @@
 // (c) audit must exit 1 when one accepted advisory is removed from
 //     .sca-baseline and exit 0 with the full baseline (the baseline file is
 //     restored in a finally, even on failure).
+// (d) load must map k6's threshold-breach exit 99 to the contract exit 1
+//     (a temporary minimal k6 script is swapped over e2e/load/smoke.js and
+//     restored in a finally, even on failure).
 // The fixture key is transient (created and deleted by the test) and never
 // committed.
 import { test } from 'node:test';
@@ -28,12 +31,13 @@ const leakFile = path.join(fixturesDir, 'leak.txt');
 const FAKE_AWS_KEY = 'AKIAQ7XK4MPZ2WRT5FBN';
 
 /** Run the runner in a child process; capture exit code + combined output. */
-function run(args) {
+function run(args, env = process.env) {
   try {
     const stdout = execFileSync(process.execPath, [runner, ...args], {
       cwd: root,
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
+      env,
     });
     return { code: 0, out: stdout };
   } catch (err) {
@@ -107,5 +111,40 @@ test('audit fails with a removed baseline entry and passes with the full baselin
     clean.code,
     0,
     `expected exit 0 with the full baseline restored, got ${clean.code}\n${clean.out}`
+  );
+});
+
+test('load maps k6 threshold-breach exit 99 to the contract exit 1', () => {
+  // The load subcommand mounts e2e/load as /scripts and runs /scripts/smoke.js
+  // (fixed path), so the temp script must take smoke.js's place. The real file
+  // is restored in a finally, even on failure.
+  const smokeFile = path.join(root, 'e2e', 'load', 'smoke.js');
+  const original = readFileSync(smokeFile, 'utf8');
+  writeFileSync(
+    smokeFile,
+    "import { check } from 'k6';\n" +
+      "export const options = { vus: 1, duration: '1s', thresholds: { checks: ['rate>0'] } };\n" +
+      // No HTTP at all: a single always-failing check per iteration makes the
+      // checks rate 0, breaching rate>0 — k6 exits 99.
+      "export default function () { check(true, { 'intentional fail': (v) => false }); }\n"
+  );
+  try {
+    // The temp script's only check always fails, so the checks rate is 0 and
+    // the threshold is breached — k6 exits 99 (its threshold-breach code),
+    // which the runner must translate to the contract value 1 (BASE_URL is
+    // irrelevant: the temp script performs no HTTP at all).
+    const { code, out } = run(['load'], { ...process.env, BASE_URL: 'http://127.0.0.1:1' });
+    assert.equal(
+      code,
+      1,
+      `expected contract exit 1 for a k6 threshold breach, got ${code}\n${out}`
+    );
+  } finally {
+    writeFileSync(smokeFile, original);
+  }
+  assert.equal(
+    readFileSync(smokeFile, 'utf8'),
+    original,
+    'smoke.js must be restored after the load test'
   );
 });
