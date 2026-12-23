@@ -1,0 +1,9 @@
+# Trivy baseline (ignorefile for fs + image scans).
+#
+# Policy (docs/09 "Security scanning", Phase 2.5): every entry MUST be a single
+# specific pattern (path, CVE, or vuln/secret rule) and MUST end with:
+#     # <justification> #<issue>
+# An unjustified entry is a review rejection. Never blanket-ignore a whole
+# directory or scanner; LOW/INFO findings are out of scope (--severity MEDIUM).
+#
+# The file is currently EMPTY — zero baselined findings.
