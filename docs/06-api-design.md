@@ -43,7 +43,7 @@ Conventions:
 | GET    | /patients/{id}            | REC/BA/DOC (branch) — **access logged**                 |
 | PATCH  | /patients/{id}            | REC/BA                                                  |
 | POST   | /patients/{id}/deactivate | SA/BA                                                   |
-| GET    | /patients/{id}/timeline   | DOC/BA — **access logged** (visits, labs, rx, invoices) |
+| GET    | /patients/{id}/timeline   | SA/BA(branch)/DOC — REC 403, **access logged** (visits, labs, rx) |
 | GET    | /me/patient               | PAT (self)                                              |
 
 ## Appointments
@@ -53,8 +53,8 @@ Conventions:
 | GET    | /doctors/{id}/availability?date=&branch= | staff + PAT                                                 |
 | POST   | /appointments                            | REC/BA / PAT (self)                                         |
 | GET    | /appointments?date=&branch=              | staff (branch) / PAT (self)                                 |
-| PATCH  | /appointments/{id}/status                | REC/BA (checkin, no_show, cancel) / PAT (self-cancel rules) |
-| GET    | /appointments/today                      | REC/BA/DOC (branch)                                         |
+| PATCH  | /appointments/{id}/status                | REC/BA (checkin, no_show, cancel) / PAT (self-cancel rules) — **check-in (CHECKED_IN) creates the visit in the same transaction and the response now carries `data.visitId`** (second check-in → 409) |
+| GET    | /appointments/today                      | REC/BA/DOC (branch) — rows include `patient{fullNameAr,mobile}`, `doctor{userId, user.fullName}`, `visit{id}` (Open-visit link for checked-in rows) |
 | GET    | /me/patient                              | PAT (self)                                                  |
 | GET    | /me/appointments?from=&to=               | PAT (self only — other patients 404)                        |
 | GET    | /doctors                                 | **public** (patient booking catalog; optional `?branch=`)   |
@@ -66,18 +66,37 @@ Conventions:
 `date_out_of_window`, `slot_not_available`, `slot_taken` (409), `invalid_transition`,
 `completed_in_phase2`, `cancellation_too_late` (422).
 
-## Clinical
+## Clinical (implemented — Phase 2)
+
+Visit-content mutations share one guard chain: 404 `visit_not_found` → 409 `visit_completed` →
+403 (`visit_foreign` for a doctor who doesn't own the visit, `forbidden` for non-authoring roles).
 
 | Method | Path                                                  | Access                                 |
 | ------ | ----------------------------------------------------- | -------------------------------------- |
-| POST   | /visits (from check-in)                               | REC/BA                                 |
-| GET    | /visits/{id}                                          | DOC/BA                                 |
-| PATCH  | /visits/{id}                                          | DOC (own, while in_progress)           |
-| POST   | /visits/{id}/complete                                 | DOC (locks)                            |
-| POST   | /visits/{id}/diagnoses · /lab-orders · /prescriptions | DOC                                    |
-| POST   | /lab-orders/{id}/result                               | BA/REC/DOC (branch) — notifies patient |
-| GET    | /prescriptions/{id}.pdf                               | bearer → AR/EN PDF                     |
-| POST   | /patients/{id}/clinical-notes                         | DOC (correction/note)                  |
+| POST   | /visits (walk-in: `patientId`, `doctorId` (user id), `branchId`) | REC/BA/DOC/SA — branch must be in caller's scope; DOC may only pick themselves |
+| GET    | /visits/{id}                                          | DOC (own) / BA (branch) / SA — cross-scope reads 404, **access logged** (`visit.view`) |
+| PATCH  | /visits/{id}/vitals                                   | DOC (own) / SA, while in_progress (merge; range-checked fields) |
+| POST   | /visits/{id}/notes                                    | DOC (own) / SA, while in_progress (`type:note` only) |
+| POST   | /visits/{id}/diagnoses                                | DOC (own) / SA, while in_progress — a new primary demotes the current one |
+| DELETE | /visits/{id}/diagnoses/{diagnosisId}                  | DOC (own) / SA, while in_progress (real delete; locked after complete) |
+| POST   | /visits/{id}/complete                                 | DOC (own) / SA — visit → COMPLETED (ADR-0010), stamps `prescription.issuedAt`, closes the appointment; repeat → 409 |
+| POST   | /visits/{id}/corrections                              | DOC (own) / SA, **only after** complete (409 `visit_in_progress` while open) — attributed `clinical_note` of type CORRECTION, the only post-lock clinical write |
+| GET    | /visits/{id}/prescription                             | DOC (own) / BA (branch) / SA — **access logged**; `data: null` while unsaved; readable after complete |
+| POST   | /visits/{id}/prescription                             | **DOC (own) only** (SA/BA/REC 403) — one prescription per visit; every save replaces ALL lines; `notes` updated only when provided |
+| GET    | /lab-tests?search=                                    | SA/BA/DOC — active only, clinic-wide (no branch scope) |
+| POST   | /lab-tests                                            | SA/BA                                    |
+| PATCH  | /lab-tests/{id}                                       | SA/BA — deactivation via `active:false` (no delete) |
+| POST   | /labs/orders (`visitId`, `labTestId`)                 | **DOC (own in_progress visit) only** — 404 visit/test, 409 visit_completed, else 403 |
+| GET    | /labs/queue?status=ordered\|result_ready              | SA/DOC (all branches) · BA/REC (own branch) |
+| POST   | /labs/orders/{id}/result                              | SA / BA(B) / REC(B) / DOC — 409 `lab_result_exists`, 422 `lab_result_type_mismatch`; notifies the patient (in-app + SMS rows, best-effort) |
+
+Printing: no dedicated PDF endpoint — the web app renders a print-ready AR/EN sheet at
+`/staff/visits/{id}/rx?lang=ar\|en` (rtl/ltr; browser print → PDF).
+
+Phase 2 error codes: `visit_not_found`, `visit_completed` (409), `visit_in_progress` (409),
+`visit_foreign` (403), `diagnosis_not_found`, `vitals_empty`, `patient_not_found`,
+`patient_inactive` (422), `doctor_not_found`, `doctor_not_in_branch`, `branch_forbidden`,
+`lab_test_inactive`, `lab_result_exists` (409), `lab_result_type_mismatch` (422).
 
 ## Billing
 
