@@ -11,7 +11,7 @@
   },
   "scripts": {
     "build": "npm run build -w @cms/shared -w @cms/api -w @cms/web",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings=0",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
