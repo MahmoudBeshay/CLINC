@@ -16,7 +16,8 @@ export async function setupOpenApi(app: INestApplication): Promise<void> {
     .setTitle('CMS API')
     .setDescription('Clinic Management System API (fake/synthetic data only)')
     .setVersion('1.0')
-    .addBearerAuth()
+    .addBearerAuth({ type: 'http' }, 'bearer')
+    .addSecurityRequirements('bearer')
     .build();
   const document = SwaggerModule.createDocument(app, config);
   app.getHttpAdapter().get('/api/v1/openapi.json', (req, res) => {
