@@ -67,6 +67,29 @@ prescriptions + AR/EN print sheet · lab catalog/orders/result entry + patient n
 patient 360 timeline (cross-branch history) · staff clinical UI (visit screen, labs, print).
 **Gate:** full visit → completed, locked record, print-ready AR/EN prescription sheet, lab result the patient is notified about.
 
+## Phase 2.5 — Security & Quality Gates
+
+**Status: PLANNED (2026-12-23).** Plan approved: `docs/superpowers/plans/2026-12-23-phase25-security-gates.md`.
+Inserts between the completed Phase 2 and Phase 3 so that every merge — and every agent "done" claim —
+is backed by green automated gates before billing/chat build on top of them. No renumbering of Phase 3/4.
+
+Zero-tolerance policy: ESLint `--max-warnings 0` · npm audit SCA (moderate+) · SAST Semgrep (any finding
+fails) · Trivy MEDIUM+ fails (LOW/INFO reported) — on every **PR**; Docker image scan on **main**. A
+versioned baseline (`.trivyignore`, `.semgrep-allowlist`) holds documented false positives only — each entry
+needs a justification + tracker issue; new findings always fail. Scanner commands run through one wrapper
+(`scripts/security-gates.mjs`, Docker images) so local and CI are identical.
+
+E2E Playwright: the 3 implementable core loops now (patient book→history→cancel, receptionist
+register→book→check-in, doctor visit→complete→lock→lab result→notification); the billing + chat loops land
+in Phase 3 with those features (docs 08 ruling). k6 load smoke (availability p95 < 300 ms). DAST: OWASP ZAP
+baseline on **main** (OpenAPI-driven API users + web surfaces) — needs the OpenAPI spec endpoint, an approved
+design artifact (ADR-0004/docs 04) that was never shipped; added in this phase.
+**Agent done-gate (AGENTS.md §I/§M):** an agent may not claim work done until local fast gates pass
+(typecheck, lint 0 warnings, full tests, Semgrep, Trivy fs) **and** the CI run is green including DAST.
+
+**Gate:** all scan/test jobs green on PR + main · zero findings outside the baseline · E2E + k6 pass on main ·
+ASVS L1 checklist re-run (docs 07).
+
 ## Phase 3 — Billing, Reports, Chat (MVP complete)
 
 Invoices (auto-draft from visit + manual) · payments (partial) · void/refund · AR/EN PDF receipt ·
@@ -108,3 +131,6 @@ Each maps to an automated test (see testing strategy).
 - Billing + chat last: they consume stable upstream data (visits, labs, invoices) and chat is the
   heaviest UX — landing it last means the MVP's core (book→visit→bill) is shippable even if phase 3
   slips.
+- **Security & quality gates (Phase 2.5) before billing/chat:** billing handles money and is the
+  highest-risk feature remaining; the zero-tolerance done-gate (scans + E2E + DAST + load) must be in
+  place and proven green before it is built.
