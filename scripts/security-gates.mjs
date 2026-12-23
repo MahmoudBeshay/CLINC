@@ -8,6 +8,7 @@
 //   2  — usage error (unknown/missing subcommand) or stub not implemented yet
 //
 // Subcommands:
+//   audit       npm audit (moderate+) with versioned .sca-baseline
 //   sast        Semgrep SAST over the src/ dirs (--config auto, any finding fails)
 //   trivy-fs    Trivy filesystem scan: lockfile vulns + committed secrets (MEDIUM+)
 //   trivy-image <image...>  (Task 9)
@@ -32,7 +33,7 @@ const SEMGREP_EXCLUDES = 'node_modules,dist,.next,graphify-out,e2e/reports';
 const TRIVY_SKIP_DIRS = 'node_modules,graphify-out';
 
 const STUBS = new Set(['trivy-image', 'dast', 'load']);
-const COMMANDS = new Set(['sast', 'trivy-fs', ...STUBS]);
+const COMMANDS = new Set(['audit', 'sast', 'trivy-fs', ...STUBS]);
 
 /**
  * Spawn `docker run --rm -v <root>:/repo -w /repo <image> <args...>`,
@@ -44,7 +45,7 @@ function dockerRun(image, args) {
     const child = spawn(
       'docker',
       ['run', '--rm', '-v', `${REPO_ROOT}:/repo`, '-w', '/repo', image, ...args],
-      { stdio: 'inherit' },
+      { stdio: 'inherit' }
     );
     child.on('error', (err) => {
       console.error(`security-gates: failed to start docker: ${err.message}`);
@@ -55,11 +56,12 @@ function dockerRun(image, args) {
 }
 
 /**
- * Read .semgrep-allowlist: one rule ID per line; blank lines and lines starting
- * with # are ignored; a trailing `# <justification> #<issue>` comment is stripped.
+ * Read a baseline file: one entry (rule ID or advisory ID) per line; blank
+ * lines and lines starting with # are ignored; a trailing
+ * `# <justification> #<issue>` comment is stripped.
  */
-function semgrepAllowlistRuleIds() {
-  const file = path.join(REPO_ROOT, '.semgrep-allowlist');
+function baselineEntries(filename) {
+  const file = path.join(REPO_ROOT, filename);
   if (!existsSync(file)) return [];
   return readFileSync(file, 'utf8')
     .split(/\r?\n/)
@@ -67,6 +69,14 @@ function semgrepAllowlistRuleIds() {
     .filter((line) => line && !line.startsWith('#'))
     .map((line) => line.split('#')[0].trim())
     .filter(Boolean);
+}
+
+function semgrepAllowlistRuleIds() {
+  return baselineEntries('.semgrep-allowlist');
+}
+
+function scaBaselineIds() {
+  return baselineEntries('.sca-baseline');
 }
 
 async function sast() {
@@ -118,8 +128,112 @@ async function trivyFs() {
   return dockerRun(IMAGES.trivy, [...common, '--scanners', 'secret', '--exit-code', '1']);
 }
 
+/**
+ * Locate npm's JS CLI without a shell: `npm` is `npm.cmd` on Windows and not
+ * spawnable without one, so we run `npm-cli.js` directly with process.execPath
+ * (same walking-up pattern as apps/api/test/global-setup.ts finding the
+ * prisma CLI). First a project-hoisted node_modules/npm, then npm as shipped
+ * with the Node.js install (Windows: beside node.exe; Linux: prefix/lib).
+ */
+function findNpmCli() {
+  let dir = REPO_ROOT;
+  for (let i = 0; i < 5; i++) {
+    const candidate = path.join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    if (existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  const candidates = [
+    path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    path.join(
+      path.dirname(path.dirname(process.execPath)),
+      'lib',
+      'node_modules',
+      'npm',
+      'bin',
+      'npm-cli.js'
+    ),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  throw new Error('npm CLI (npm-cli.js) not found');
+}
+
+/**
+ * SCA gate: `npm audit --json --audit-level=moderate`. npm exits 1 when
+ * moderate+ advisories exist — that is the expected path, not a failure.
+ * Every advisory ID must be present in .sca-baseline or the gate fails.
+ */
+async function audit() {
+  let npmCli;
+  try {
+    npmCli = findNpmCli();
+  } catch (err) {
+    console.error(`security-gates: ${err.message}`);
+    return 1;
+  }
+  const { code, stdout } = await new Promise((resolve) => {
+    const child = spawn(process.execPath, [npmCli, 'audit', '--json', '--audit-level=moderate'], {
+      cwd: REPO_ROOT,
+    });
+    let out = '';
+    child.stdout.on('data', (chunk) => {
+      out += chunk;
+    });
+    child.stderr.pipe(process.stderr);
+    child.on('error', (err) => {
+      console.error(`security-gates: failed to start npm: ${err.message}`);
+      resolve({ code: 127, stdout: '' });
+    });
+    child.on('close', (exitCode) => resolve({ code: exitCode ?? 1, stdout: out }));
+  });
+  if (code !== 0 && code !== 1) {
+    console.error(`security-gates: npm audit failed with exit ${code}`);
+    return 1;
+  }
+  let report;
+  try {
+    report = JSON.parse(stdout);
+  } catch {
+    console.error('security-gates: could not parse npm audit JSON output');
+    return 1;
+  }
+  const advisoryIds = new Set();
+  for (const vuln of Object.values(report.vulnerabilities ?? {})) {
+    for (const via of vuln?.via ?? []) {
+      if (typeof via === 'object' && typeof via.url === 'string') {
+        const match = via.url.match(/advisories\/([A-Za-z0-9][A-Za-z0-9-]+)/);
+        if (match) advisoryIds.add(match[1]);
+      }
+    }
+  }
+  const baselined = new Set(scaBaselineIds());
+  const unbaselined = [...advisoryIds].filter((id) => !baselined.has(id));
+  if (unbaselined.length === 0) {
+    console.log(
+      advisoryIds.size === 0
+        ? 'security-gates: audit — 0 moderate+ advisories'
+        : `security-gates: audit — ${advisoryIds.size} moderate+ advisories, all baselined in .sca-baseline`
+    );
+    return 0;
+  }
+  console.error(
+    `security-gates: audit — ${unbaselined.length} non-baselined moderate+ advisory(ies):`
+  );
+  for (const id of unbaselined) console.error(`  ${id}`);
+  console.error(
+    'Fix the vulnerability or add a justified entry to .sca-baseline (see its header).'
+  );
+  return 1;
+}
+
 function usage() {
-  console.error(`Usage: node scripts/security-gates.mjs <sast|trivy-fs|trivy-image|dast|load>`);
+  console.error(
+    `Usage: node scripts/security-gates.mjs <audit|sast|trivy-fs|trivy-image|dast|load>`
+  );
+  console.error('  audit        npm audit (moderate+) vs .sca-baseline');
   console.error('  sast         Semgrep SAST over src dirs');
   console.error('  trivy-fs     Trivy lockfile-vuln + secret scan of the working tree');
   console.error('  trivy-image  Trivy image scan (Task 9)');
@@ -137,8 +251,8 @@ async function main() {
     console.error(`security-gates: ${cmd} not implemented yet`);
     process.exit(2);
   }
-  const code = cmd === 'sast' ? await sast() : await trivyFs();
-  process.exit(code);
+  const runners = { audit, sast, 'trivy-fs': trivyFs };
+  process.exit(await runners[cmd]());
 }
 
 main();

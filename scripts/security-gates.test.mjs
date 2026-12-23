@@ -3,12 +3,15 @@
 //     and pass again after the fixture is removed — proves the secret scan is
 //     actually wired (Review Focus #2 in the Phase 2.5 plan).
 // (b) unknown subcommands must exit 2 with a usage message.
+// (c) audit must exit 1 when one accepted advisory is removed from
+//     .sca-baseline and exit 0 with the full baseline (the baseline file is
+//     restored in a finally, even on failure).
 // The fixture key is transient (created and deleted by the test) and never
 // committed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -54,12 +57,12 @@ test('trivy-fs fails on a committed secret and passes after removal', () => {
     assert.equal(
       dirty.code,
       1,
-      `expected exit 1 while ${path.relative(root, leakFile)} exists, got ${dirty.code}\n${dirty.out}`,
+      `expected exit 1 while ${path.relative(root, leakFile)} exists, got ${dirty.code}\n${dirty.out}`
     );
     assert.match(
       dirty.out,
       /leak\.txt|aws/i,
-      `expected the leak fixture in the finding output, got:\n${dirty.out}`,
+      `expected the leak fixture in the finding output, got:\n${dirty.out}`
     );
   } finally {
     rmSync(leakFile, { force: true });
@@ -69,6 +72,40 @@ test('trivy-fs fails on a committed secret and passes after removal', () => {
   assert.equal(
     clean.code,
     0,
-    `expected exit 0 after removing the fixture, got ${clean.code}\n${clean.out}`,
+    `expected exit 0 after removing the fixture, got ${clean.code}\n${clean.out}`
+  );
+});
+
+test('audit fails with a removed baseline entry and passes with the full baseline', () => {
+  const baselineFile = path.join(root, '.sca-baseline');
+  const original = readFileSync(baselineFile, 'utf8');
+  // Drop one accepted advisory (the zod entry from task-2-report.md §5.3) so
+  // the audit must report it as non-baselined and fail.
+  const probeId = 'GHSA-mrhx-c7xc-m3w5';
+  const reduced = original
+    .split(/\r?\n/)
+    .filter((line) => !line.includes(probeId))
+    .join('\n');
+  writeFileSync(baselineFile, reduced);
+  try {
+    const dirty = run(['audit']);
+    assert.equal(
+      dirty.code,
+      1,
+      `expected exit 1 with ${probeId} removed from .sca-baseline, got ${dirty.code}\n${dirty.out}`
+    );
+    assert.match(
+      dirty.out,
+      new RegExp(probeId),
+      `expected the non-baselined advisory in the output, got:\n${dirty.out}`
+    );
+  } finally {
+    writeFileSync(baselineFile, original);
+  }
+  const clean = run(['audit']);
+  assert.equal(
+    clean.code,
+    0,
+    `expected exit 0 with the full baseline restored, got ${clean.code}\n${clean.out}`
   );
 });

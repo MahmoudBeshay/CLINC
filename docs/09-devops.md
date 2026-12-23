@@ -62,7 +62,7 @@ Zero-tolerance, versioned-baseline policy. All scanner commands run through `scr
 | DAST | OWASP ZAP baseline (zap-baseline.py) | main | any alert outside justified baseline |
 | Load | k6 (availability p95 < 300 ms, docs 08) | main | threshold breach |
 
-- **Baselines:** `.trivyignore` and `.semgrep-allowlist` are version-controlled; every entry carries a
+- **Baselines:** `.trivyignore`, `.semgrep-allowlist`, and `.sca-baseline` are version-controlled; every entry carries a
   trailing `# <justification> #<issue>` comment. DAST noise is baselined in `infra/zap/README.md` the same
   way. A new finding always fails the build — baselines shrink over time, never blanket-ignore.
 - **Secrets:** `.env` (gitignored local secrets) is excluded from secret scans; `.env.example` stays scanned
