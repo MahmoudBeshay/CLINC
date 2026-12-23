@@ -2,6 +2,106 @@ import { IsBoolean, IsDateString, IsOptional, IsString, Matches } from 'class-va
 
 const E164 = /^\+\d{8,15}$/;
 
+// ---------- Patient 360 timeline (Phase 2, Task 9) ----------
+// Response types for GET /patients/{id}/timeline. Shapes mirror the
+// visits/labs DTO mappers (same vitals keys, numeric-as-string rule) —
+// co-located here with the patients DTOs; no cross-module wiring.
+
+/** Vitals as carried on the visit (canonical stored keys; all optional). */
+export interface TimelineVitals {
+  temperatureC?: number;
+  bpSystolic?: number;
+  bpDiastolic?: number;
+  heartRate?: number;
+  weightKg?: number;
+  heightCm?: number;
+  spo2?: number;
+}
+
+export interface TimelineDiagnosisDto {
+  id: string;
+  text: string;
+  icd10Code: string | null;
+  isPrimary: boolean;
+  createdAt: Date;
+}
+
+export interface TimelineNoteDto {
+  id: string;
+  type: string;
+  body: string;
+  authorId: string;
+  createdAt: Date;
+}
+
+export interface TimelineRxLineDto {
+  medication: string;
+  dose: string;
+  route: string;
+  frequency: string;
+  duration: string;
+  notes?: string | null;
+}
+
+export interface TimelineResultDto {
+  /** String, 2dp — numeric rule (money/numeric are strings in DTOs). */
+  valueNumeric: string | null;
+  valueText: string | null;
+  enteredBy: string;
+  enteredAt: Date;
+  source: string;
+}
+
+export interface TimelineVisitEntry {
+  kind: 'visit';
+  at: Date; // visit.startedAt
+  visitId: string;
+  branchId: string;
+  doctorName: string;
+  status: string;
+  vitals: TimelineVitals | null;
+  diagnoses: TimelineDiagnosisDto[];
+  notes: TimelineNoteDto[];
+  appointmentId: string | null;
+}
+
+export interface TimelineLabEntry {
+  kind: 'lab';
+  at: Date; // lab order createdAt
+  labOrderId: string;
+  testNameAr: string;
+  testNameEn: string;
+  status: string;
+  result: TimelineResultDto | null;
+}
+
+export interface TimelinePrescriptionEntry {
+  kind: 'prescription';
+  at: Date; // prescription.issuedAt (falls back to the visit's startedAt)
+  visitId: string;
+  doctorName: string;
+  lines: TimelineRxLineDto[];
+  issuedAt: Date | null;
+}
+
+export type TimelineEntry = TimelineVisitEntry | TimelineLabEntry | TimelinePrescriptionEntry;
+
+export interface TimelineDto {
+  patient: {
+    id: string;
+    fullNameAr: string;
+    fullNameEn: string | null;
+    mobile: string;
+    dob: Date | null;
+    gender: string | null;
+    bloodType: string | null;
+    allergies: string | null;
+    active: boolean;
+  };
+  /** Sorted by `at` DESC. */
+  entries: TimelineEntry[];
+}
+
 export class CreatePatientDto {
   @IsString()
   fullNameAr!: string;

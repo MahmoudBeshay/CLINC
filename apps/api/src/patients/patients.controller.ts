@@ -10,7 +10,8 @@ import { PatientsService } from './patients.service';
 /**
  * Staff-side patients (docs/06-api-design.md):
  * GET /patients (REC/BA/DOC), POST /patients (REC/BA),
- * GET /patients/{id} (REC/BA/DOC — access logged), PATCH /patients/{id} (REC/BA).
+ * GET /patients/{id} (REC/BA/DOC — access logged), PATCH /patients/{id} (REC/BA),
+ * GET /patients/{id}/timeline (SA/BA/DOC — REC 403, Task 9).
  */
 @Controller('patients')
 @UseGuards(StaffJwtGuard, RolesGuard)
@@ -45,6 +46,16 @@ export class PatientsController {
   @Roles(StaffRole.RECEPTIONIST, StaffRole.BRANCH_ADMIN, StaffRole.DOCTOR, StaffRole.SUPER_ADMIN)
   async get(@Param('id') id: string, @Req() req: { user: StaffPrincipal; ip?: string }) {
     return { data: await this.patients.get(req.user, id, req.ip) };
+  }
+
+  /**
+   * Patient 360 timeline (Task 9): SA / BA (entries from their branch) /
+   * DOC (any patient, all branches). REC 403. Audited patient.timeline_viewed.
+   */
+  @Get(':id/timeline')
+  @Roles(StaffRole.SUPER_ADMIN, StaffRole.BRANCH_ADMIN, StaffRole.DOCTOR)
+  async timeline(@Param('id') id: string, @Req() req: { user: StaffPrincipal; ip?: string }) {
+    return { data: await this.patients.timeline(req.user, id, req.ip) };
   }
 
   @Patch(':id')
