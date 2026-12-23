@@ -122,6 +122,26 @@ const en = {
   issuedAt: 'Issued at',
   resultReady: 'Result ready',
   invalidNumber: 'Enter a valid number',
+  /* Labs work queue + catalog (Task 14) */
+  orderedAt: 'Ordered at',
+  result: 'Result',
+  enteredAt: 'Entered at',
+  numericValue: 'Numeric value',
+  textValue: 'Text value',
+  labTest: 'Lab test',
+  nameAr: 'Arabic name',
+  nameEn: 'English name',
+  resultType: 'Result type',
+  unitOptional: 'Unit (optional)',
+  deactivate: 'Deactivate',
+  edit: 'Edit',
+  addTest: 'Add test',
+  testAdded: 'Test added',
+  deactivated: 'Test deactivated — it no longer appears in the catalog or in new orders',
+  confirmDeactivate: 'Deactivate this test? It disappears from the catalog and can no longer be ordered.',
+  noCatalogAccess: 'You do not have access to the lab catalog',
+  numericType: 'Numeric',
+  textType: 'Text',
 } as const;
 
 const ar: Record<keyof typeof en, string> = {
@@ -242,6 +262,26 @@ const ar: Record<keyof typeof en, string> = {
   issuedAt: 'تاريخ الإصدار',
   resultReady: 'النتيجة جاهزة',
   invalidNumber: 'أدخل رقمًا صالحًا',
+  /* قائمة التحاليل وكتالوجها (Task 14) */
+  orderedAt: 'طُلب في',
+  result: 'النتيجة',
+  enteredAt: 'أُدخلت في',
+  numericValue: 'القيمة الرقمية',
+  textValue: 'القيمة النصية',
+  labTest: 'التحليل',
+  nameAr: 'الاسم بالعربية',
+  nameEn: 'الاسم بالإنجليزية',
+  resultType: 'نوع النتيجة',
+  unitOptional: 'الوحدة (اختياري)',
+  deactivate: 'إيقاف التحليل',
+  edit: 'تعديل',
+  addTest: 'إضافة تحليل',
+  testAdded: 'تمت إضافة التحليل',
+  deactivated: 'تم إيقاف التحليل — لن يظهر بعد الآن في الكتالوج أو الطلبات الجديدة',
+  confirmDeactivate: 'إيقاف هذا التحليل؟ سيختفي من الكتالوج ولن يُطلب بعد الآن.',
+  noCatalogAccess: 'لا تملك صلاحية الوصول إلى كتالوج التحاليل',
+  numericType: 'رقمي',
+  textType: 'نصي',
 };
 
 export type MessageKey = keyof typeof en;

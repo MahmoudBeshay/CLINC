@@ -1,10 +1,25 @@
 'use client';
 
 import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import { useI18n } from '@/lib/language-provider';
+import { apiFetch, getAccessToken, StaffMe } from '@/lib/api';
 
 export default function StaffLayout({ children }: { children: React.ReactNode }) {
   const { t, locale, setLocale } = useI18n();
+  // Role for nav gating (client-side UX only — the API RBAC is the real
+  // boundary, same pattern as the staff pages gating on me.role).
+  const [role, setRole] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!getAccessToken()) return;
+    apiFetch<StaffMe>('/auth/staff/me')
+      .then((me) => setRole(me.role))
+      .catch(() => setRole(null));
+  }, []);
+
+  const showCatalog = role === 'SUPER_ADMIN' || role === 'BRANCH_ADMIN';
+
   return (
     <div style={{ minHeight: '100vh', padding: 24 }}>
       <header style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 24 }}>
@@ -18,6 +33,11 @@ export default function StaffLayout({ children }: { children: React.ReactNode })
           <button onClick={() => setLocale(locale === 'ar' ? 'en' : 'ar')}>{t('language')}</button>
         </nav>
       </header>
+      <nav style={{ display: 'flex', gap: 12, marginBottom: 24, alignItems: 'center' }}>
+        <Link href="/staff">{t('dashboard')}</Link>
+        <Link href="/staff/labs">{t('labQueue')}</Link>
+        {showCatalog && <Link href="/staff/labs/catalog">{t('catalog')}</Link>}
+      </nav>
       {children}
     </div>
   );
