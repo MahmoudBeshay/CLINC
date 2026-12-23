@@ -3,6 +3,7 @@ import argon2 from 'argon2';
 import { INestApplication } from '@nestjs/common';
 import { createTestApp, request as Request } from './helpers/test-app';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { NotificationService } from '../src/notifications/notification.service';
 import { StaffRole } from '@prisma/client';
 
 /**
@@ -629,6 +630,31 @@ describe('lab work queue + result entry (Task 8)', () => {
     expect(row!.status).toBe('RESULT_READY');
     expect(await prisma.notification.count({ where: { type: 'lab_result' } })).toBe(before);
     // The branch-a portal patient must not be spammed by a branch-b entry either.
+    expect(await prisma.notification.count({ where: { userId: PORTAL_USER, type: 'lab_result' } })).toBe(2);
+  });
+
+  it('entry succeeds best-effort when notification fails (row + status + audit persisted, still 201)', async () => {
+    const notifier = app.get(NotificationService);
+    const original = notifier.notify.bind(notifier);
+    // Test-only patch on the singleton instance (cast via unknown: simulating a
+    // gateway failure; `typeof original` keeps the signature honest).
+    const patch = notifier as unknown as { notify: typeof original };
+    patch.notify = async () => {
+      throw new Error('sms gateway down');
+    };
+    try {
+      const res = await enterResult(tokens[U.baA], orderA2, { valueNumeric: 3.25 });
+      expect(res.status).toBe(201);
+      expect(res.body.data.status).toBe('RESULT_READY');
+    } finally {
+      patch.notify = original;
+    }
+
+    const row = await prisma.labOrder.findUnique({ where: { id: orderA2 } });
+    expect(row!.status).toBe('RESULT_READY');
+    expect(await prisma.labResult.count({ where: { labOrderId: orderA2 } })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { action: 'lab.result_entered', entityId: orderA2 } })).toBe(1);
+    // The failing notify threw before writing anything — no partial rows.
     expect(await prisma.notification.count({ where: { userId: PORTAL_USER, type: 'lab_result' } })).toBe(2);
   });
 });

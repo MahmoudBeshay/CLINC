@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { LabOrderStatus, LabResultSource, LabResultType, Prisma, StaffRole, VisitStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -14,6 +14,8 @@ import { CreateLabOrderDto, CreateLabTestDto, EnterLabResultDto, LabOrderDto, La
  */
 @Injectable()
 export class LabsService {
+  private readonly logger = new Logger(LabsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -279,13 +281,21 @@ export class LabsService {
 
     // Best-effort patient notification (F10): skipped when the patient has no
     // portal identity yet (no user to notify) — same convention as appointments.
+    // A notification failure must never lose a recorded result: catch + log
+    // (labOrderId only — no PHI) and continue with the 201.
     const portalUserId = order.visit.patient.userId;
     if (portalUserId) {
-      await this.notifier.notify(portalUserId, 'lab_result', {
-        labOrderId: order.id,
-        testNameEn: order.labTest.nameEn,
-        unit: order.labTest.unit,
-      });
+      try {
+        await this.notifier.notify(portalUserId, 'lab_result', {
+          labOrderId: order.id,
+          testNameEn: order.labTest.nameEn,
+          unit: order.labTest.unit,
+        });
+      } catch (err) {
+        this.logger.error(
+          `lab_result notification failed labOrderId=${order.id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
 
     return toLabOrderDto({ ...order, status: LabOrderStatus.RESULT_READY, result });
