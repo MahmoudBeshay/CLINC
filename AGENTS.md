@@ -9,9 +9,7 @@ work in this repository.
 registration, appointments, visits/clinical records, labs, prescriptions, billing, reports,
 notifications, patient portal with chat. Role-based access for staff.
 
-**Stage: pre-implementation.** The repository contains approved design documents only (`docs/`).
-No application code exists yet. Implementation starts at **Phase 0** (see `docs/10-roadmap.md`)
-and only after explicit human approval.
+**Stage: Phase 2 complete (2026-12-23); Phase 2.5 (Security & Quality Gates) planned, approved, not yet implemented.** The monorepo, CI, and Phases 0–2 are built and on `main`; the next phase starts only after explicit human approval.
 
 **Purpose:** learning + portfolio project, built to production-grade standards. **Fake/synthetic
 data only** until a real go-live is planned. Do not assume the project is production-ready; do not
