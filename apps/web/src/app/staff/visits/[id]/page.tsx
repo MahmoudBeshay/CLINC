@@ -772,9 +772,24 @@ export default function VisitScreenPage() {
 
           {/* Prescription */}
           <section className="card">
-            <h3 className="card-title">
+            <h3
+              className="card-title"
+              style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}
+            >
               {t('prescription')}
-              {rxSaved && rxEditable && <span className="badge badge-ok" style={{ marginInlineStart: 'var(--space-2)' }}>{t('saved')}</span>}
+              {rxSaved && rxEditable && (
+                <span className="badge badge-ok">{t('saved')}</span>
+              )}
+              {/* Print view (Task 15) — only when a prescription exists. */}
+              {rx && rx.lines.length > 0 && (
+                <Link
+                  className="btn"
+                  style={{ padding: '1px 10px', fontSize: 12, marginInlineStart: 'auto' }}
+                  href={`/staff/visits/${visit.id}/rx?lang=${locale}`}
+                >
+                  {t('print')}
+                </Link>
+              )}
             </h3>
             {!rx && !rxEditable && <p className="muted small">{t('noPrescription')}</p>}
             {rx?.issuedAt && <p className="muted small" style={{ marginBottom: 'var(--space-2)' }}>{t('issuedAt')} {fmt(rx.issuedAt)}</p>}

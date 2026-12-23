@@ -142,6 +142,9 @@ const en = {
   noCatalogAccess: 'You do not have access to the lab catalog',
   numericType: 'Numeric',
   textType: 'Text',
+  /* Prescription print view (Task 15) */
+  signature: 'Signature',
+  rxBack: 'Back to visit',
 } as const;
 
 const ar: Record<keyof typeof en, string> = {
@@ -282,6 +285,9 @@ const ar: Record<keyof typeof en, string> = {
   noCatalogAccess: 'لا تملك صلاحية الوصول إلى كتالوج التحاليل',
   numericType: 'رقمي',
   textType: 'نصي',
+  /* صفحة طباعة الوصفة (Task 15) */
+  signature: 'التوقيع',
+  rxBack: 'العودة إلى الزيارة',
 };
 
 export type MessageKey = keyof typeof en;
