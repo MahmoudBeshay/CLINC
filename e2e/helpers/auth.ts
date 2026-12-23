@@ -13,7 +13,7 @@ import type { Page } from '@playwright/test';
 export const API_URL: string = process.env.API_URL ?? 'http://localhost:3001/api/v1';
 
 /** Seeded dev password (apps/api/prisma/seed.ts) — dev fixtures only. */
-const DEV_PASSWORD = 'Dev-Only-Password-123!';
+export const DEV_PASSWORD = 'Dev-Only-Password-123!';
 
 /** Seeded staff identities, one per role (seed.ts `people[]`). */
 const STAFF_PHONE_BY_ROLE: Record<string, string> = {
@@ -77,31 +77,65 @@ export async function staffLogin(role: string): Promise<StaffLoginResult> {
   return { token, refreshToken, user: user as StaffPrincipal };
 }
 
+export interface PatientLoginResult {
+  token: string;
+  /** Patient row id (verify response `data.patient.id`). */
+  patientId: string;
+}
+
 /**
  * Patient OTP login (POST /auth/patient/otp/request + /verify).
  * Dev code comes from .env DEV_OTP (123456 by default) — pass it in, never
  * read .env from the test.
  *
+ * The portal identity is created lazily on first successful verify (W2);
+ * pass `fullNameAr` to name a freshly created patient (doctor loop).
+ *
  * NOTE: one OTP request burns 1 of the 5/min/phone rate limit — specs run
  * with workers: 1 for this reason.
  */
-export async function patientLogin(phone: string, code: string): Promise<string> {
+export async function patientLogin(
+  phone: string,
+  code: string,
+  fullNameAr?: string
+): Promise<PatientLoginResult> {
   const req = await jsonPost('/auth/patient/otp/request', { phone });
   if (!req.ok) {
     throw new Error(
       `patientLogin: otp/request failed: HTTP ${req.status} ${req.body?.error?.code ?? ''}`.trim()
     );
   }
-  const ver = await jsonPost('/auth/patient/otp/verify', { phone, code });
+  const ver = await jsonPost('/auth/patient/otp/verify', {
+    phone,
+    code,
+    ...(fullNameAr ? { fullNameAr } : {}),
+  });
   if (!ver.ok) {
     throw new Error(
       `patientLogin: otp/verify failed: HTTP ${ver.status} ${ver.body?.error?.code ?? ''}`.trim()
     );
   }
-  const token = (ver.body.data as { access?: string } | undefined)?.access;
+  const data = ver.body.data as { access?: string; patient?: { id?: string } } | undefined;
+  const token = data?.access;
+  const patientId = data?.patient?.id;
   if (typeof token !== 'string')
     throw new Error('patientLogin: no access token in verify response');
-  return token;
+  if (typeof patientId !== 'string')
+    throw new Error('patientLogin: no patient id in verify response');
+  return { token, patientId };
+}
+
+/**
+ * UI staff login: drive /staff/login — enter phone + password, submit.
+ * Asserts arrival at the staff dashboard. TOTP is not enabled in the seed.
+ * Locale-tolerant: the portal defaults to Arabic (RTL) and can be toggled to EN.
+ */
+export async function staffUiLogin(page: Page, phone: string, password: string): Promise<void> {
+  await page.goto('/staff/login');
+  await page.locator('#staff-phone').fill(phone);
+  await page.locator('#staff-password').fill(password);
+  await page.getByRole('button', { name: /تسجيل الدخول|Sign in/ }).click();
+  await page.waitForURL('**/staff');
 }
 
 /**

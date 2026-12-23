@@ -71,7 +71,7 @@ async function findBookableSlot(token: string): Promise<BookableSlot> {
 test('patient core loop: OTP login → profile → book → history → self-cancel', async ({ page }) => {
   // ---- API-only: obtain a token (also warms the profile lookup) and a real
   // ---- bookable slot so the UI has a valid target.
-  const token = await patientLogin(PHONE, DEV_OTP);
+  const { token } = await patientLogin(PHONE, DEV_OTP);
   const slot = await findBookableSlot(token);
 
   // ---- 1. UI OTP login (real screen: phone → send code → code → verify)
