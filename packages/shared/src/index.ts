@@ -78,6 +78,9 @@ export const ErrorCode = {
   UploadTypeNotAllowed: 'upload_type_not_allowed',
   UploadTooLarge: 'upload_too_large',
   StorageUnavailable: 'storage_unavailable',
+  // Reports (Phase 3, Task 7)
+  ReportRequiresRange: 'report_requires_range',
+  DateRangeInvalid: 'date_range_invalid',
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 

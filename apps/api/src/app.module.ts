@@ -13,6 +13,7 @@ import { PatientsModule } from './patients/patients.module';
 import { AppointmentsModule } from './appointments/appointments.module';
 import { VisitsModule } from './visits/visits.module';
 import { BillingModule } from './billing/billing.module';
+import { ReportsModule } from './reports/reports.module';
 import { JobsModule } from './jobs/jobs.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { LabsModule } from './labs/labs.module';
@@ -36,6 +37,7 @@ import { StorageModule } from './storage/storage.module';
     AppointmentsModule,
     VisitsModule,
     BillingModule,
+    ReportsModule,
     JobsModule,
     CatalogModule,
     LabsModule,
