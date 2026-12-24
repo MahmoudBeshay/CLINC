@@ -258,4 +258,27 @@ describe('Invoice CRUD (Phase 3, Task 5)', () => {
     expect(updated.every((r) => r.actorId === U.recA)).toBe(true);
     expect(updated[updated.length - 1].after).toMatchObject({ id: inv1, total: '114.00' });
   });
+
+  it('audit: staff GET /invoices writes invoice.list (entityId null, single-branch scope, no patient identifiers)', async () => {
+    const res = await as(U.recA, 'get', '/api/v1/invoices?status=OPEN&page=2');
+    expect(res.status).toBe(200);
+
+    const rows = await prisma.auditLog.findMany({
+      where: {
+        action: 'invoice.list',
+        entityType: 'invoice',
+        actorId: U.recA,
+        after: { path: ['page'], equals: 2 },
+      },
+    });
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row.actorRole).toBe(StaffRole.RECEPTIONIST);
+    expect(row.entityId).toBeNull();
+    // REC-A has exactly one visible branch -> the scoped branch is recorded.
+    expect(row.branchId).toBe(BR_A);
+    // Filter/page only — an id list would be fine, names never.
+    expect(row.after).toEqual({ status: 'OPEN', page: 2 });
+    expect(JSON.stringify(row.after)).not.toContain('بيلينغ');
+  });
 });

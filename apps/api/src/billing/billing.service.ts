@@ -81,6 +81,8 @@ export class BillingService {
   /**
    * GET /invoices: SA/BA/REC branch-scoped; DOC sees only invoices attached to
    * their own visits. `{ data, meta: { page, total } }`.
+   * Staff access to patient records (list rows carry patient name/phone):
+   * audited invoice.list (AGENTS.md D), same rule as invoice.view in detail().
    */
   async list(
     principal: StaffPrincipal,
@@ -117,6 +119,19 @@ export class BillingService {
       take: q.perPage,
     });
     const total = await this.prisma.invoice.count({ where });
+    const visible = this.scope.visibleBranchIds(principal);
+    await this.audit.append({
+      action: 'invoice.list',
+      actorId: principal.userId,
+      actorRole: principal.role,
+      entityType: 'invoice',
+      entityId: null,
+      // The caller's branch only when the scope is exactly one branch; SA and
+      // multi-branch BAs get null. `after` carries the query filter/page only —
+      // no patient identifiers.
+      branchId: visible !== 'all' && visible.length === 1 ? visible[0] : null,
+      after: { status: q.status ?? null, page: q.page },
+    });
     return { data: rows.map((r) => this.toListItem(r)), meta: { page: q.page, total } };
   }
 
