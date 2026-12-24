@@ -7,10 +7,11 @@
 #
 # Mechanism (verified against ghcr.io/zaproxy/zaproxy 2.17.1):
 # - The bearer token is injected by a Graal.js HttpSender script. The `script`
-#   job loads it from scripts-{{USER}}/httpSender/ — the SUBFOLDER NAME defines
-#   the script type (the AF `add` action cannot, "Script does not define a
-#   type"). The script file is rendered at run time with a FRESHLY minted
-#   token (see infra/zap/README.md) and is never committed.
+#   job loads it from scripts-{{USER}}/httpsender/ — the SUBFOLDER NAME is matched
+#   EXACTLY (case-sensitive) against the ZAP ScriptType name, which is lowercase
+#   "httpsender" (AF `add` action cannot, "Script does not define a type"). The
+#   script file is rendered at run time with a FRESHLY minted token (see
+#   infra/zap/README.md) and is never committed.
 # - The OpenAPI spec (ADR-0004 artifact, GET /api/v1/openapi.json) drives URL
 #   discovery — spec-driven, no blind crawling. The active scan runs under the
 #   built-in API-Minimal policy (high-confidence, low-noise rules); passive
