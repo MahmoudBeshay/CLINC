@@ -1,5 +1,5 @@
 import {
-  BadRequestException,
+  HttpStatus,
   Inject,
   Injectable,
   NotFoundException,
@@ -11,7 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BranchScopeService, StaffPrincipal } from '../rbac/branch-scope.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationService } from '../notifications/notification.service';
-import { STORAGE, isChatFileKey, validateUpload } from '../storage/storage';
+import { STORAGE, domainError, isChatFileKey, validateUpload } from '../storage/storage';
 import type { ObjectStorage } from '../storage/storage';
 import { SendChatMessageDto } from './chat.dto';
 
@@ -179,9 +179,12 @@ export class ChatService {
       // Re-check the key shape at send time (the upload endpoint is Task 9):
       // only keys minted by storageKeyFor can ever be attached.
       if (!isChatFileKey(f.fileKey)) {
-        throw new BadRequestException({
-          error: { code: ErrorCode.ValidationFailed, message: 'Invalid chat file key' },
-        });
+        // Task 9 pin: a forged/foreign key is rejected like a bad upload type.
+        throw domainError(
+          ErrorCode.UploadTypeNotAllowed,
+          'Invalid chat file key',
+          HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+        );
       }
       validateUpload(f.contentType, f.bytes); // 415/413 domain errors (Task 3)
     }

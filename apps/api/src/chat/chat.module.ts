@@ -3,6 +3,7 @@ import { RbacModule } from '../rbac/rbac.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { StorageModule } from '../storage/storage.module';
 import { ChatController, ChatTokenGuard } from './chat.controller';
+import { ChatFilesController } from './chat-files.controller';
 import { ChatService } from './chat.service';
 
 /**
@@ -12,7 +13,7 @@ import { ChatService } from './chat.service';
  */
 @Module({
   imports: [RbacModule, NotificationsModule, StorageModule],
-  controllers: [ChatController],
+  controllers: [ChatController, ChatFilesController],
   providers: [ChatService, ChatTokenGuard],
   exports: [ChatService],
 })

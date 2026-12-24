@@ -30,7 +30,7 @@ export const PRESIGN_TTL_SECONDS = 300;
  * The thrown Error's own message carries the code so unit tests can match it;
  * the HTTP body is `response` and is unaffected.
  */
-function domainError(code: string, message: string, status: HttpStatus): HttpException {
+export function domainError(code: string, message: string, status: HttpStatus): HttpException {
   const e = new HttpException({ error: { code, message } }, status);
   e.message = `${code}: ${message}`;
   return e;

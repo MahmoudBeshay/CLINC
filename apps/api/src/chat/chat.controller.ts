@@ -11,7 +11,7 @@ import { ChatService } from './chat.service';
 import { SendChatMessageDto } from './chat.dto';
 
 type PatientPrincipal = { type: 'patient'; userId: string };
-type ChatPrincipal = StaffPrincipal | PatientPrincipal;
+export type ChatPrincipal = StaffPrincipal | PatientPrincipal;
 
 /** Inbox roles (docs/02-roles-permissions.md): doctors have no chat access. */
 const CHAT_STAFF_ROLES: StaffRole[] = [
