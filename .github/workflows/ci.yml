@@ -178,7 +178,16 @@ jobs:
       # .env is git-ignored; the api service uses env_file .env. The
       # .env.example values are synthetic dev defaults (no secrets).
       - name: Create .env from example
-        run: cp .env.example .env
+        run: |
+          cp .env.example .env
+          # In-compose storage topology (storage profile is up above): the api
+          # reaches MinIO by compose service name, while browsers (the runner)
+          # reach the port-mapped localhost:9000. S3_PUBLIC_ENDPOINT only
+          # affects presigned-URL hosts; profile-less hosts are untouched
+          # (their .env never carries these lines; S3_ENDPOINT unset -> none
+          # provider).
+          sed -i 's|^S3_ENDPOINT=.*|S3_ENDPOINT=http://minio:9000|' .env
+          printf '%s\n' 'S3_PUBLIC_ENDPOINT=http://localhost:9000' >> .env
 
       - name: Boot the dev stack (postgres + api + web + minio)
         run: docker compose --profile storage up -d --build

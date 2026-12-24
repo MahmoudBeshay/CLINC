@@ -91,15 +91,30 @@ export function isChatFileKey(key: string): boolean {
 export class S3ObjectStorage implements ObjectStorage {
   readonly available = true;
   private readonly client: S3Client;
+  /**
+   * Mints presigned URLs. SigV4 signs the Host header, so a URL signed
+   * against one host does not verify against another (post-signing string
+   * rewrites would 403). When S3_PUBLIC_ENDPOINT is set (CI: api talks to
+   * http://minio:9000 inside the compose network, the runner's browser
+   * reaches the port-mapped http://localhost:9000), presigns are minted
+   * with that browser-reachable client from the start; bucket init and all
+   * other operations keep using the S3_ENDPOINT client.
+   */
+  private readonly presignClient: S3Client;
 
   constructor(private readonly env: Env) {
-    this.client = new S3Client({
-      endpoint: env.S3_ENDPOINT,
-      region: env.S3_REGION,
+    this.client = this.makeClient(env.S3_ENDPOINT);
+    this.presignClient = env.S3_PUBLIC_ENDPOINT ? this.makeClient(env.S3_PUBLIC_ENDPOINT) : this.client;
+  }
+
+  private makeClient(endpoint: string | undefined): S3Client {
+    return new S3Client({
+      endpoint,
+      region: this.env.S3_REGION,
       forcePathStyle: true,
       credentials:
-        env.S3_ACCESS_KEY && env.S3_SECRET_KEY
-          ? { accessKeyId: env.S3_ACCESS_KEY, secretAccessKey: env.S3_SECRET_KEY }
+        this.env.S3_ACCESS_KEY && this.env.S3_SECRET_KEY
+          ? { accessKeyId: this.env.S3_ACCESS_KEY, secretAccessKey: this.env.S3_SECRET_KEY }
           : undefined,
     });
   }
@@ -118,7 +133,7 @@ export class S3ObjectStorage implements ObjectStorage {
 
   async presignPut(key: string, contentType: string): Promise<string> {
     return getSignedUrl(
-      this.client,
+      this.presignClient,
       new PutObjectCommand({ Bucket: this.env.S3_BUCKET, Key: key, ContentType: contentType }),
       { expiresIn: PRESIGN_TTL_SECONDS },
     );
@@ -126,7 +141,7 @@ export class S3ObjectStorage implements ObjectStorage {
 
   async presignGet(key: string): Promise<string> {
     return getSignedUrl(
-      this.client,
+      this.presignClient,
       new GetObjectCommand({ Bucket: this.env.S3_BUCKET, Key: key }),
       { expiresIn: PRESIGN_TTL_SECONDS },
     );

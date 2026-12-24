@@ -27,4 +27,30 @@ describe('storage (S3 presigned provider + none fallback)', () => {
     expect(s.available).toBe(false);
     await expect(s.presignPut('chat/u/1.pdf', 'application/pdf')).rejects.toThrow(/storage_unavailable/);
   });
+
+  it('presignPut: rewrites the URL host to S3_PUBLIC_ENDPOINT when set (CI storage profile)', async () => {
+    // CI topology: the api talks to MinIO by service name, browsers (the
+    // runner) reach the port-mapped localhost:9000 — presigned URLs must
+    // carry the browser-reachable host.
+    const s = buildObjectStorage({
+      S3_ENDPOINT: 'http://minio:9000',
+      S3_REGION: 'us-east-1',
+      S3_BUCKET: 'cms-files',
+      S3_PUBLIC_ENDPOINT: 'http://localhost:9000',
+    } as unknown as Env);
+    expect(s.available).toBe(true);
+    const url = await s.presignPut('chat/u/1.pdf', 'application/pdf');
+    expect(url.startsWith('http://localhost:9000/')).toBe(true);
+    expect(url).not.toContain('minio');
+  });
+
+  it('presignGet: keeps the S3_ENDPOINT host when S3_PUBLIC_ENDPOINT is unset (dev parity)', async () => {
+    const s = buildObjectStorage({
+      S3_ENDPOINT: 'http://localhost:9000',
+      S3_REGION: 'us-east-1',
+      S3_BUCKET: 'cms-files',
+    } as unknown as Env);
+    const url = await s.presignGet('chat/u/1.pdf');
+    expect(url.startsWith('http://localhost:9000/')).toBe(true);
+  });
 });
