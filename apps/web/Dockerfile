@@ -10,6 +10,9 @@ RUN npm ci --no-audit --no-fund
 # Baked in at build time: where the browser reaches the API (host ports).
 ARG NEXT_PUBLIC_API_URL=http://localhost:3001/api/v1
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+# Baked in at build time: where the browser reaches the chat WebSocket gateway.
+ARG NEXT_PUBLIC_WS_URL=ws://localhost:3001/api/v1/ws
+ENV NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL}
 COPY tsconfig.base.json ./
 COPY packages/shared packages/shared
 COPY apps/web apps/web

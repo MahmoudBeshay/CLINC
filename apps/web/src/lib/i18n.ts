@@ -204,6 +204,24 @@ const en = {
   allBranches: 'All branches',
   fillDates: 'Enter both the from and to dates to load the reports',
   invalidRange: 'The from date must be on or before the to date',
+  /* Chat (Phase 3, Task 14) */
+  chat: 'Chat',
+  inbox: 'Inbox',
+  noThreads: 'No conversations yet',
+  typeMessage: 'Type a message…',
+  send: 'Send',
+  attachFile: 'Attach file',
+  typing: 'typing…',
+  autoReply: 'Auto reply',
+  file: 'File',
+  threadWith: 'Chat with',
+  frontDesk: 'the front desk',
+  uploadFailed: 'Upload failed — check the file type or size',
+  storageUnavailable: 'File storage is unavailable right now',
+  connectionLost: 'Live updates are unavailable',
+  reloadPage: 'Reload page',
+  selectThread: 'Select a conversation to start',
+  threadNotFound: 'This conversation could not be found',
 } as const;
 
 const ar: Record<keyof typeof en, string> = {
@@ -406,6 +424,24 @@ const ar: Record<keyof typeof en, string> = {
   allBranches: 'كل الفروع',
   fillDates: 'أدخل تاريخي «من» و«إلى» لعرض التقارير',
   invalidRange: 'يجب أن يسبق تاريخ «من» تاريخ «إلى» أو يساويه',
+  /* الدردشة (Phase 3, Task 14) */
+  chat: 'الدردشة',
+  inbox: 'صندوق الوارد',
+  noThreads: 'لا توجد محادثات بعد',
+  typeMessage: 'اكتب رسالة…',
+  send: 'إرسال',
+  attachFile: 'إرفاق ملف',
+  typing: 'يكتب…',
+  autoReply: 'رد تلقائي',
+  file: 'ملف',
+  threadWith: 'محادثة',
+  frontDesk: 'مكتب الاستقبال',
+  uploadFailed: 'فشل رفع الملف — تحقق من نوعه أو حجمه',
+  storageUnavailable: 'تخزين الملفات غير متاح حاليًا',
+  connectionLost: 'التحديثات المباشرة غير متاحة',
+  reloadPage: 'إعادة تحميل الصفحة',
+  selectThread: 'اختر محادثة للبدء',
+  threadNotFound: 'لم يتم العثور على هذه المحادثة',
 };
 
 export type MessageKey = keyof typeof en;

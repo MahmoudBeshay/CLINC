@@ -15,6 +15,11 @@ const nextConfig: NextConfig = {
     const apiOrigin = new URL(
       process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1',
     ).origin;
+    // Chat WebSocket origin (ADR-0007): connect-src must list the ws origin
+    // explicitly — a scheme-qualified source only matches its own scheme.
+    const wsOrigin = new URL(
+      process.env.NEXT_PUBLIC_WS_URL ?? 'ws://localhost:3001/api/v1/ws',
+    ).origin;
     return [
       {
         source: '/:path*',
@@ -30,7 +35,7 @@ const nextConfig: NextConfig = {
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data:",
               "font-src 'self' data:",
-              `connect-src 'self' ${apiOrigin}`,
+              `connect-src 'self' ${apiOrigin} ${wsOrigin}`,
               "form-action 'self'",
               "object-src 'none'",
               "frame-ancestors 'none'",

@@ -55,6 +55,8 @@ services:
       args:
         # Baked in at build time: where the *browser* reaches the API.
         NEXT_PUBLIC_API_URL: http://localhost:3001/api/v1
+        # Baked in at build time: where the *browser* reaches the chat WS gateway.
+        NEXT_PUBLIC_WS_URL: ws://localhost:3001/api/v1/ws
     ports:
       - '3000:3000'
     depends_on:
