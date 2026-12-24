@@ -187,6 +187,23 @@ export class PatientOtpService {
       return user;
     }
 
+    // P2002 regression: a staff-registered patient (POST /patients) has a
+    // patient row with userId null and a unique mobile. Link the new portal
+    // account to THAT row instead of creating a second one — the duplicate
+    // used to violate patient.mobile and 500 the verify. The name the staff
+    // recorded is canonical for the portal account.
+    const existingPatient = await this.prisma.patient.findUnique({ where: { mobile: phone } });
+    if (existingPatient) {
+      const user = await this.prisma.user.create({
+        data: { fullName: existingPatient.fullNameAr, phone, isPatientAccount: true },
+      });
+      await this.prisma.patient.update({
+        where: { id: existingPatient.id },
+        data: { userId: user.id },
+      });
+      return user;
+    }
+
     const user = await this.prisma.user.create({
       data: { fullName: name, phone, isPatientAccount: true },
     });
