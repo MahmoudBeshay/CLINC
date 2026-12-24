@@ -38,7 +38,10 @@ const PATIENT_NAME_AR = 'مريض حلقة الطبيب';
 const BRANCH_A = 'branch-a';
 const DOCTOR_A = 'user-doctor-a';
 const DEV_OTP = process.env.DEV_OTP ?? '123456';
-const FBS = 'lab-fbs'; // seeded test: NUMERIC, unit mg/dL (seed.ts)
+const TSH = 'lab-tsh'; // seeded test: NUMERIC, unit mIU/L (seed.ts) — TSH (not
+// FBS) so this spec's work-queue rows stay unique even when billing-loop
+// (which orders FBS + CBC on its walk-in visit) has run first against the
+// same seeded DB: the /staff/labs queue lists all pending orders.
 const NOTE_TEXT = 'ملاحظة E2E تجريبية';
 const DX_TEXT = 'حمى موسمية';
 
@@ -114,15 +117,15 @@ test('doctor core loop: visit → vitals/note/dx/rx → complete → lock → la
   await expect(dx.getByText(DX_TEXT)).toBeVisible();
   await expect(dx.locator('span.badge', { hasText: /رئيسي|Primary/ })).toBeVisible();
 
-  // ---- 6. Order the lab that the loop later results (FBS: NUMERIC mg/dL).
+  // ---- 6. Order the lab that the loop later results (TSH: NUMERIC mIU/L).
   const labs = page
     .locator('section.card')
     .filter({ has: page.getByRole('heading', { name: /^طلب تحاليل$|^Order labs$/ }) });
-  await labs.getByLabel(/^بحث$|^Search$/).fill('FBS');
-  await expect(labs.getByText('سكر الصائم')).toBeVisible();
+  await labs.getByLabel(/^بحث$|^Search$/).fill('TSH');
+  await expect(labs.getByText('هرمون الغدة الدرقية')).toBeVisible();
   await labs.getByRole('button', { name: /اطلب|Order/ }).click();
   await expect(
-    labs.locator('li', { hasText: 'سكر الصائم' }).getByText(/تم الطلب|Ordered/)
+    labs.locator('li', { hasText: 'هرمون الغدة الدرقية' }).getByText(/تم الطلب|Ordered/)
   ).toBeVisible();
 
   // ---- 7. Save a 2-line e-prescription.
@@ -171,31 +174,31 @@ test('doctor core loop: visit → vitals/note/dx/rx → complete → lock → la
 
   // ---- 9. Lab result (lab work queue UI): ordered row → enter value →
   // ---- row moves to "result ready" with the value + unit.
+  // The queue is branch-scoped, not visit-scoped — rows from other specs
+  // (billing-loop) may be present, so pin this spec's own row by lab name.
   await page.goto('/staff/labs');
   const ordered = page
     .locator('section.card')
     .filter({ has: page.getByRole('heading', { name: /تم الطلب|Ordered/ }) });
-  const orderedRow = ordered.locator('tbody tr');
+  const orderedRow = ordered.locator('tbody tr').filter({ hasText: 'هرمون الغدة الدرقية' });
   await expect(orderedRow).toHaveCount(1);
-  await expect(orderedRow).toContainText('سكر الصائم');
-  await orderedRow.locator('input').fill('98');
+  await orderedRow.locator('input').fill('2.4');
   await orderedRow.getByRole('button', { name: /إدخال النتيجة|Enter result/ }).click();
   await expect(orderedRow).toHaveCount(0);
   const ready = page
     .locator('section.card')
     .filter({ has: page.getByRole('heading', { name: /النتيجة جاهزة|Result ready/ }) });
-  const readyRow = ready.locator('tbody tr');
+  const readyRow = ready.locator('tbody tr').filter({ hasText: 'هرمون الغدة الدرقية' });
   await expect(readyRow).toHaveCount(1);
-  await expect(readyRow).toContainText('سكر الصائم');
   // valueNumeric is a 2dp string (numeric-as-string rule — toLabOrderDto).
-  await expect(readyRow).toContainText('98.00 mg/dL');
+  await expect(readyRow).toContainText('2.40 mIU/L');
 
   // ---- 10. Notification row (no API reads the `notification` table — it is
   // ---- write-only until the Phase 3 portal notifications UI — so assert via
   // ---- a direct read-only DB query): a lab_result in_app row for THIS
   // ---- patient (userId) referencing THIS order.
   const queue = await listLabQueue(rec.token, 'result_ready');
-  const order = queue.find((q) => q.visitId === visitId && q.labTestId === FBS);
+  const order = queue.find((q) => q.visitId === visitId && q.labTestId === TSH);
   if (!order) throw new Error('lab order not found in the result_ready queue');
   const [row] = await dbQuery<{ c: number }>(
     `SELECT count(*)::int AS c
