@@ -58,5 +58,12 @@ module.exports = tseslint.config(
     // not project code — "unused" is by design.
     files: ['infra/zap/auth.template.js'],
     rules: { '@typescript-eslint/no-unused-vars': 'off' },
+  },
+  {
+    // DAST gate proof fixture (infra/zap/fixture-server.mjs): console output is
+    // the gate's evidence channel (port, mode, per-request log), mirroring the
+    // scripts/ and k6 overrides.
+    files: ['infra/zap/fixture-server.mjs'],
+    rules: { 'no-console': 'off' },
   }
 );
