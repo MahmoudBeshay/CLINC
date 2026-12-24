@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
+import { WsAdapter } from '@nestjs/platform-ws';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import type { Express, NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
@@ -12,6 +13,11 @@ import { setupOpenApi } from './openapi';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: false });
+
+  // ADR-0007: the chat WebSocket gateway (Task 10) is served by the same
+  // process and port as the HTTP app — platform-ws must be set as the adapter
+  // before the app initializes its gateways.
+  app.useWebSocketAdapter(new WsAdapter(app));
 
   // Security response headers (DAST gate, infra/zap/README.md):
   // - rule 10037: Express leaks "X-Powered-By: Express" — disable it.

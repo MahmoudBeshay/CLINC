@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import argon2 from 'argon2';
 import { Test } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { WsAdapter } from '@nestjs/platform-ws';
 import { StaffRole } from '@prisma/client';
 import { MAX_UPLOAD_BYTES } from '@cms/shared';
 import { AppModule } from '../src/app.module';
@@ -50,7 +51,9 @@ async function bootFakeApp(): Promise<INestApplication> {
     .useValue(fakeStorage)
     .compile();
   const app = moduleRef.createNestApplication();
-  // Mirror helpers/test-app.ts exactly (prefix, pipe, CORS, public OpenAPI).
+  // Mirror helpers/test-app.ts exactly (prefix, pipe, CORS, public OpenAPI,
+  // WsAdapter for the Task 10 chat gateway).
+  app.useWebSocketAdapter(new WsAdapter(app));
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),

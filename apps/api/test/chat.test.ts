@@ -204,7 +204,11 @@ describe('chat REST API (Phase 3, Task 8)', () => {
 
     const sa = await asStaff(U.sa, 'get', '/chat/threads');
     expect(sa.status).toBe(200);
-    const saItems = sa.body.data as ThreadItem[];
+    // Shared cms_test DB: other suites (e.g. chat-ws) create their own threads
+    // and the SA inbox is branch-unscoped — filter to this suite's threads.
+    const saItems = (sa.body.data as ThreadItem[]).filter(
+      (t) => t.threadId === thread1 || t.threadId === thread2,
+    );
     expect(saItems).toHaveLength(2);
     expect(saItems.map((t) => t.threadId).sort()).toEqual([thread1, thread2].sort());
     const empty = saItems.find((t) => t.threadId === thread2)!;
