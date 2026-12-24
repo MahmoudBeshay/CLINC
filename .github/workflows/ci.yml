@@ -5,8 +5,12 @@ on:
     branches: [main]
   pull_request:
 
-# docs/09-devops.md: PRs run typecheck -> lint -> tests -> build. Nothing reaches
-# main without a green pipeline. E2E/load smoke + staging deploy arrive in Phase 1.
+# docs/09-devops.md: PRs run typecheck -> lint -> tests -> build, plus the
+# Phase 2.5 security gates (SCA / SAST / Trivy fs) — zero tolerance: any lint
+# warning, SCA/SAST finding, or Trivy-fs finding fails the PR (the only
+# escape hatch is a versioned baseline). On main, `verify` additionally
+# scans the built images and proves the running app: E2E, ZAP DAST, k6 load.
+# Nothing reaches main without a green pipeline.
 jobs:
   ci:
     runs-on: ubuntu-latest
@@ -57,3 +61,152 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # --- PR security gates (Phase 2.5, docs/09-devops.md §Security scanning) ---
+  # Each gate runs through scripts/security-gates.mjs so local and CI execute
+  # identical scanner commands (same image, same args, same 0/1/2 contract).
+
+  sca:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # npm audit (moderate+); non-baselined advisories fail (.sca-baseline).
+      - name: SCA (npm audit)
+        run: npm run audit
+
+  sast:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # Runner (not semgrep-action): identical command to local; the runner
+      # spawns the scanner image, applies .semgrep-allowlist, and any
+      # finding fails (--config auto, --error).
+      - name: SAST (Semgrep)
+        run: npm run scan:sast
+
+  trivy-fs:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # Lockfile vulns (MEDIUM+) + committed secrets (all built-in rules).
+      # node_modules is skipped by the scan itself; npm ci is kept for parity
+      # with the other jobs.
+      - name: Trivy filesystem scan
+        run: npm run scan:trivy:fs
+
+  # --- main-only verify gate (Phase 2.5) ---
+  # Proves the running app after ci is green: image scans, E2E, DAST, load.
+  # Stack boot ruling (Task 9): `docker compose up -d --build` — the compose
+  # postgres-init scripts create the cms_app role + cms/cms_test DBs, and web
+  # gets NEXT_PUBLIC_API_URL from the compose build args. No GitHub
+  # postgres service here: compose's own postgres owns port 5432. The two
+  # docker build steps still run first — their tags (cms-api:ci / cms-web:ci)
+  # feed the trivy-image scan; compose then reuses the shared build cache to
+  # build the running stack from the same Dockerfiles.
+  verify:
+    runs-on: ubuntu-latest
+    needs: ci
+    timeout-minutes: 20
+    env:
+      # Host-side tools (db:reset, E2E db assertions) reach the compose
+      # postgres on localhost:5432 with the dev creds from .env.example.
+      DATABASE_URL: postgresql://cms_app:cms_app@localhost:5432/cms?schema=public
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build shared package
+        run: npm run build -w @cms/shared
+
+      - name: Prisma generate
+        run: npm run prisma:generate -w @cms/api
+
+      # Images for the trivy-image scan (context = repo root, as in Dockerfile).
+      - name: Build api image
+        run: docker build -t cms-api:ci -f apps/api/Dockerfile .
+
+      - name: Build web image
+        run: >-
+          docker build --build-arg NEXT_PUBLIC_API_URL=http://localhost:3001/api/v1
+          -t cms-web:ci -f apps/web/Dockerfile .
+
+      # MEDIUM+ findings fail; entries in .trivyignore are the only escape
+      # hatch (each carries a justification + tracker issue).
+      - name: Trivy image scan
+        run: node scripts/security-gates.mjs trivy-image cms-api:ci cms-web:ci
+
+      # .env is git-ignored; the api service uses env_file .env. The
+      # .env.example values are synthetic dev defaults (no secrets).
+      - name: Create .env from example
+        run: cp .env.example .env
+
+      - name: Boot the dev stack (postgres + api + web)
+        run: docker compose up -d --build
+
+      - name: Wait for the API
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3001/api/v1/health >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      # Deterministic seeded state (truncate + idempotent seed) — the E2E
+      # patient loop and the DAST fixture identities depend on it.
+      - name: Reset the database
+        run: npm run db:reset
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: "E2E (core loops, workers: 1)"
+        run: npm run e2e
+
+      # ZAP baseline scan: API (OpenAPI-driven, staff+patient) + web
+      # (anonymous); non-baselined alerts fail (infra/zap/README.md).
+      - name: DAST (ZAP baseline)
+        run: npm run scan:dast
+
+      # k6 availability smoke: p95 < 300 ms (docs 08 §5).
+      - name: Load smoke (k6)
+        run: npm run load

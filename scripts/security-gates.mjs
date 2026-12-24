@@ -11,12 +11,14 @@
 //   audit       npm audit (moderate+) with versioned .sca-baseline
 //   sast        Semgrep SAST over the src/ dirs (--config auto, any finding fails)
 //   trivy-fs    Trivy filesystem scan: lockfile vulns + committed secrets (MEDIUM+)
-//   trivy-image <image...>  (Task 9)
+//   trivy-image <image...>  Trivy image scan (MEDIUM+, .trivyignore) per image
+//                           (docker save -> tar -> trivy image --input; the
+//                           trivy container has no docker-socket access)
 //   dast        ZAP DAST: API (OpenAPI-driven, staff + patient bearer) + web
 //               (anonymous spider); baseline-0 vs infra/zap/README.md
 //   load        k6 availability load smoke (e2e/load/smoke.js, docker grafana/k6)
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -44,10 +46,18 @@ const SEMGREP_EXCLUDES = 'node_modules,dist,.next,graphify-out,e2e/reports';
 // diffs) — machine-local like graphify-out, gitignored, never committed.
 // Review diffs quote the synthetic fixture key from
 // scripts/security-gates.test.mjs, which the secret scanner would flag.
-const TRIVY_SKIP_DIRS = 'node_modules,graphify-out,.superpowers';
+// e2e/reports: git-ignored machine-local scanner artifact dir (docs 09) —
+// locally rendered ZAP DAST plans/scripts contain dev tokens BY DESIGN and
+// the fs secret scan walks the filesystem, not git, so without this skip a
+// local `npm run scan:trivy:fs` fails on artifacts of a local DAST run
+// (verified 2026-12-24: jwt-token MEDIUM on e2e/reports/zap/scripts-*/
+// httpSender/auth-*.js). On CI the dir is absent (fresh checkout), so the
+// committed-secret gate is unaffected; the secret gate's target is what is
+// committed, and this dir is never committed.
+const TRIVY_SKIP_DIRS = 'node_modules,graphify-out,.superpowers,e2e/reports';
 
-const STUBS = new Set(['trivy-image']);
-const COMMANDS = new Set(['audit', 'sast', 'trivy-fs', 'load', 'dast', ...STUBS]);
+const STUBS = new Set();
+const COMMANDS = new Set(['audit', 'sast', 'trivy-fs', 'trivy-image', 'load', 'dast', ...STUBS]);
 
 /**
  * Spawn `docker run --rm [-e VAR=... ...] [-v EXTRA ...] [--add-host host-gateway] -v <root>:/repo -w /repo <image> <args...>`,
@@ -158,6 +168,71 @@ async function trivyFs() {
   ]);
   if (vuln !== 0) return vuln;
   return dockerRun(IMAGES.trivy, [...common, '--scanners', 'secret', '--exit-code', '1']);
+}
+
+/**
+ * Image gate: `trivy image --severity MEDIUM --exit-code 1` per image, with the
+ * same .trivyignore the fs scan uses (justified vuln IDs apply to image
+ * findings too). Arg contract: `trivy-image <image> [<image> ...]` — at least
+ * one image tag is required (missing → usage + exit 2). Images must be local
+ * (built on this machine/runner); scanning stops at the first failing image.
+ *
+ * The image bytes reach trivy via `docker save` → tar → `trivy image --input`:
+ * the trivy container has no docker-socket access (the runner's socket is not
+ * exposed to scanner containers — verified 2026-12-24: trivy inside the
+ * container fails with "unable to inspect the image" for local tags on both
+ * Windows and ubuntu). The tar is written under e2e/reports/trivy-image
+ * (git-ignored machine-local artifact dir, docs 09) so it is visible at
+ * /repo, and deleted after each scan.
+ */
+async function trivyImage(images) {
+  if (images.length === 0) {
+    console.error('security-gates: trivy-image requires at least one image tag');
+    usage();
+    return 2;
+  }
+  const tarDir = path.join(REPO_ROOT, 'e2e', 'reports', 'trivy-image');
+  mkdirSync(tarDir, { recursive: true });
+  for (const image of images) {
+    // ':' and '/' are not usable in the container-side tar name.
+    const tarName = `${image.replace(/[:/]/g, '-')}.tar`;
+    const tar = path.join(tarDir, tarName);
+    const saved = await new Promise((resolve) => {
+      const child = spawn('docker', ['save', image, '-o', tar], {
+        stdio: ['ignore', 'ignore', 'inherit'],
+      });
+      child.on('error', (err) => {
+        console.error(`security-gates: failed to start docker save: ${err.message}`);
+        resolve(1);
+      });
+      child.on('close', (code) => resolve(code === 0 ? 0 : 1));
+    });
+    if (saved !== 0) {
+      console.error(`security-gates: trivy-image — docker save failed for ${image}`);
+      return 1;
+    }
+    console.log(`security-gates: trivy-image — scanning ${image}`);
+    try {
+      const code = await dockerRun(IMAGES.trivy, [
+        'image',
+        '--input',
+        `/repo/e2e/reports/trivy-image/${tarName}`,
+        '--severity',
+        'MEDIUM',
+        '--exit-code',
+        '1',
+        '--ignorefile',
+        '/repo/.trivyignore',
+      ]);
+      if (code !== 0) {
+        console.error(`security-gates: trivy-image — ${image}: MEDIUM+ finding(s)`);
+        return code;
+      }
+    } finally {
+      rmSync(tar, { force: true });
+    }
+  }
+  return 0;
 }
 
 /**
@@ -570,7 +645,7 @@ function usage() {
   console.error('  audit        npm audit (moderate+) vs .sca-baseline');
   console.error('  sast         Semgrep SAST over src dirs');
   console.error('  trivy-fs     Trivy lockfile-vuln + secret scan of the working tree');
-  console.error('  trivy-image  Trivy image scan (Task 9)');
+  console.error('  trivy-image  Trivy image scan (MEDIUM+, .trivyignore): <image> [<image> ...]');
   console.error('  dast         ZAP DAST: API (OpenAPI-driven, staff+patient) + web (anonymous)');
   console.error('  load         k6 availability load smoke (e2e/load/smoke.js)');
 }
@@ -585,8 +660,9 @@ async function main() {
     console.error(`security-gates: ${cmd} not implemented yet`);
     process.exit(2);
   }
-  const runners = { audit, sast, 'trivy-fs': trivyFs, load, dast };
-  process.exit(await runners[cmd]());
+  const runners = { audit, sast, 'trivy-fs': trivyFs, 'trivy-image': trivyImage, load, dast };
+  // trivy-image takes image tags as args; the other runners ignore them.
+  process.exit(await runners[cmd](process.argv.slice(3)));
 }
 
 // The pure report/baseline helpers are declared with `export` above for
