@@ -281,4 +281,36 @@ describe('Invoice CRUD (Phase 3, Task 5)', () => {
     expect(row.after).toEqual({ status: 'OPEN', page: 2 });
     expect(JSON.stringify(row.after)).not.toContain('بيلينغ');
   });
+
+  it('list: per_page is capped at 100 (per_page=999999 behaves as 100; meta.total unaffected)', async () => {
+    // The suite has only created a handful of branch-A invoices; add enough
+    // rows that the cap is observable in a single page.
+    await prisma.invoice.createMany({
+      data: Array.from({ length: 105 }, () => ({
+        branchId: BR_A,
+        patientId: PAT,
+        taxRate: '14.00',
+        subtotal: '10.00',
+        discount: '0.00',
+        total: '11.40',
+      })),
+    });
+
+    const big = await as(U.recA, 'get', '/api/v1/invoices?per_page=999999');
+    expect(big.status).toBe(200);
+    expect(big.body.data).toHaveLength(100);
+
+    // Identical row set to an explicit per_page=100 (compared as sets: the
+    // bulk rows share one createdAt, so tie order within a page is undefined).
+    const capped = await as(U.recA, 'get', '/api/v1/invoices?per_page=100');
+    expect(capped.status).toBe(200);
+    const ids = (r: { body: { data: { id: string }[] } }) =>
+      r.body.data.map((i: { id: string }) => i.id).sort();
+    expect(ids(capped)).toEqual(ids(big));
+
+    // meta.total counts ALL branch-A invoices regardless of page size.
+    const total = await prisma.invoice.count({ where: { branchId: BR_A } });
+    expect(big.body.meta.total).toBe(total);
+    expect(big.body.meta.total).toBeGreaterThan(100);
+  });
 });

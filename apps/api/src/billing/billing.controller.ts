@@ -34,7 +34,7 @@ export class BillingController {
     return this.billing.list(req.user, {
       status,
       page: positiveInt(page, 1),
-      perPage: positiveInt(perPage, 20),
+      perPage: positiveInt(perPage, 20, 100), // cap: one page never fetches unbounded rows
     });
   }
 
@@ -104,8 +104,9 @@ export class BillingController {
   }
 }
 
-/** Query-string int with fallback (garbage -> fallback, never NaN/500). */
-function positiveInt(value: string | undefined, fallback: number): number {
+/** Query-string int with fallback (garbage -> fallback, never NaN/500); an optional `cap` bounds the result. */
+function positiveInt(value: string | undefined, fallback: number, cap?: number): number {
   const n = value === undefined ? fallback : Number(value);
-  return Number.isInteger(n) && n > 0 ? n : fallback;
+  const v = Number.isInteger(n) && n > 0 ? n : fallback;
+  return cap === undefined ? v : Math.min(v, cap);
 }
