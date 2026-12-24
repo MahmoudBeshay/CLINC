@@ -1,0 +1,57 @@
+# DAST API scan plan — ZAP Automation Framework (rendered per run and per user
+# by scripts/security-gates.mjs into e2e/reports/zap/, git-ignored).
+#
+# Placeholders (substituted at runtime, never committed with secrets):
+#   {{USER}}        staff | patient — context name, script + report name
+#   {{API_TARGET}}  API base URL as reachable from the ZAP container
+#
+# Mechanism (verified against ghcr.io/zaproxy/zaproxy 2.17.1):
+# - The bearer token is injected by a Graal.js HttpSender script. The `script`
+#   job loads it from scripts-{{USER}}/httpSender/ — the SUBFOLDER NAME defines
+#   the script type (the AF `add` action cannot, "Script does not define a
+#   type"). The script file is rendered at run time with a FRESHLY minted
+#   token (see infra/zap/README.md) and is never committed.
+# - The OpenAPI spec (ADR-0004 artifact, GET /api/v1/openapi.json) drives URL
+#   discovery — spec-driven, no blind crawling. The active scan runs under the
+#   built-in API-Minimal policy (high-confidence, low-noise rules); passive
+#   scanning covers the rest.
+# - The report is the traditional JSON format the gate runner parses for
+#   baseline-0 evaluation (pluginid / riskdesc / site).
+env:
+  contexts:
+    - name: cms-{{USER}}
+      urls:
+        - {{API_TARGET}}
+  parameters:
+    progressToStdout: true
+    # Hard cap for this plan (seconds). Two API plans + the web plan must fit
+    # the 20-minute DAST budget (infra/zap/README.md, "Cadence").
+    maxDuration: 420
+jobs:
+  - type: script
+    parameters:
+      action: loaddir
+      source: /zap/wrk/scripts-{{USER}}
+  - type: script
+    parameters:
+      action: enable
+      name: auth-{{USER}}.js
+  - type: openapi
+    parameters:
+      apiUrl: {{API_TARGET}}/api/v1/openapi.json
+      targetUrl: {{API_TARGET}}
+      context: cms-{{USER}}
+  - type: activeScan
+    parameters:
+      context: cms-{{USER}}
+      policy: API-Minimal
+      maxScanDurationInMins: 6
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 60
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: zap-api-{{USER}}.json
+      reportTitle: DAST API scan ({{USER}})

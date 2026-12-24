@@ -159,10 +159,38 @@ async function main() {
 
   // Lab test catalog (synthetic). Idempotent: upsert by nameEn, update {} — seeded only when absent.
   const labTests = [
-    { id: 'lab-cbc', nameEn: 'CBC', nameAr: 'تعداد الدم الكامل', price: 150, resultType: 'NUMERIC' as const, unit: null },
-    { id: 'lab-fbs', nameEn: 'FBS', nameAr: 'سكر الصائم', price: 75, resultType: 'NUMERIC' as const, unit: 'mg/dL' },
-    { id: 'lab-tsh', nameEn: 'TSH', nameAr: 'هرمون الغدة الدرقية', price: 250, resultType: 'NUMERIC' as const, unit: 'mIU/L' },
-    { id: 'lab-urinalysis', nameEn: 'Urinalysis', nameAr: 'تحليل البول', price: 100, resultType: 'TEXT' as const, unit: null },
+    {
+      id: 'lab-cbc',
+      nameEn: 'CBC',
+      nameAr: 'تعداد الدم الكامل',
+      price: 150,
+      resultType: 'NUMERIC' as const,
+      unit: null,
+    },
+    {
+      id: 'lab-fbs',
+      nameEn: 'FBS',
+      nameAr: 'سكر الصائم',
+      price: 75,
+      resultType: 'NUMERIC' as const,
+      unit: 'mg/dL',
+    },
+    {
+      id: 'lab-tsh',
+      nameEn: 'TSH',
+      nameAr: 'هرمون الغدة الدرقية',
+      price: 250,
+      resultType: 'NUMERIC' as const,
+      unit: 'mIU/L',
+    },
+    {
+      id: 'lab-urinalysis',
+      nameEn: 'Urinalysis',
+      nameAr: 'تحليل البول',
+      price: 100,
+      resultType: 'TEXT' as const,
+      unit: null,
+    },
   ];
   for (const t of labTests) {
     await prisma.labTest.upsert({
@@ -176,9 +204,21 @@ async function main() {
   console.log('seed complete (dev-only synthetic data)');
 }
 
-main()
-  .catch((e) => {
+// Minimal Phase 2.5 extension: export the seed so prisma/reset.ts can re-run it
+// in-process after truncating. Direct-run behavior is unchanged.
+export async function seed(): Promise<void> {
+  try {
+    await main();
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+// Run only when executed directly (tsx prisma/seed.ts), not when imported.
+const scriptName = process.argv[1]?.split(/[\\/]/).pop();
+if (scriptName === 'seed.ts') {
+  seed().catch((e) => {
     console.error(e);
     process.exit(1);
-  })
-  .finally(() => prisma.$disconnect());
+  });
+}

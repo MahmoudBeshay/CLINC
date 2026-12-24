@@ -9,9 +9,7 @@ work in this repository.
 registration, appointments, visits/clinical records, labs, prescriptions, billing, reports,
 notifications, patient portal with chat. Role-based access for staff.
 
-**Stage: pre-implementation.** The repository contains approved design documents only (`docs/`).
-No application code exists yet. Implementation starts at **Phase 0** (see `docs/10-roadmap.md`)
-and only after explicit human approval.
+**Stage: Phase 2 complete (2026-12-23); Phase 2.5 (Security & Quality Gates) planned, approved, not yet implemented.** The monorepo, CI, and Phases 0–2 are built and on `main`; the next phase starts only after explicit human approval.
 
 **Purpose:** learning + portfolio project, built to production-grade standards. **Fake/synthetic
 data only** until a real go-live is planned. Do not assume the project is production-ready; do not
@@ -109,6 +107,13 @@ Follow `docs/07-threat-model.md`; release gate is OWASP ASVS Level 1 (checklist 
 - MUST: file uploads restricted (content-type allowlist, size cap, safe filenames), stored in object
   storage, served via presigned URLs.
 - MUST: dependency audit (`npm audit` / SCA step) in CI; lockfile-only installs (`npm ci`).
+- MUST: security scanning gates (Phase 2.5, design in `docs/09-devops.md` §Security scanning) —
+  SAST (Semgrep, any finding fails), Trivy fs (deps + committed secrets, MEDIUM+ fails) on every PR;
+  Trivy image scan + DAST (ZAP baseline) + k6 load smoke on `main`. Zero-tolerance: lint runs with
+  `--max-warnings 0`. The only escape hatch is a versioned baseline (`.trivyignore`,
+  `.semgrep-allowlist`, `infra/zap/README.md`) where **every entry carries a justification + tracker
+  issue**; a new finding always fails the build. All scanner commands run through
+  `scripts/security-gates.mjs` (Docker images) so local and CI are identical.
 - MUST NOT commit: credentials, keys, tokens, real patient data — ever. `.env` is git-ignored;
   CI secrets live in the GitHub Actions secret store.
 - MUST NOT log: passwords, OTP codes, token values, card numbers, national IDs, clinical content.
@@ -144,19 +149,24 @@ Follow `docs/08-testing-strategy.md`. For every feature, in this order:
 - **API/integration (supertest + real Postgres testcontainer):** every endpoint incl. auth failures;
   cross-branch isolation (branch A gets 404/403 on branch B); patient self-scoping;
   lock-after-complete; concurrent-booking race (N parallel → exactly one 201); audit-row assertions.
-- **E2E (Playwright):** core loops only (book → visit → bill; chat round-trip).
-- **Security tests:** RBAC matrix sweep; PHI-in-logs assertion.
+- **E2E (Playwright):** core loops only (book → visit → bill; chat round-trip). First three loops
+  (patient, receptionist, doctor) in Phase 2.5; billing + chat loops in Phase 3 with their features.
+- **Security tests:** RBAC matrix sweep; PHI-in-logs assertion; SAST/DAST/Trivy gates (Phase 2.5 —
+  see §E and `docs/09-devops.md`).
 - **Ops:** restore-drill script (backup → fresh Postgres → checksum compare); k6 load smoke
   (availability p95 < 300 ms).
 - Every MVP acceptance criterion (`docs/10-roadmap.md` §4) maps to at least one automated test.
 
 ## H. DevOps & MLOps
 
-Follow `docs/09-devops.md`. Current state: no pipeline yet — Phase 0 creates it.
+Follow `docs/09-devops.md`. Current state: `ci.yml` runs typecheck → lint → tests → build against a
+Postgres service; Phase 2.5 adds the security gates (below).
 
-- **CI/CD:** GitHub Actions. PRs: typecheck → lint → unit → API/integration → build. `main`:
-  - E2E + load smoke → auto-deploy staging. `v*` tag: manual approval → prod. Nothing reaches prod
-    without a green pipeline.
+- **CI/CD:** GitHub Actions. PRs: typecheck → lint (`--max-warnings 0`) → unit → API/integration →
+  build **+** security gates (npm audit, Semgrep SAST, Trivy fs/secrets). `main`: + `verify` job →
+  build images → Trivy image scan → E2E → DAST (ZAP baseline) → k6 load smoke → (auto-deploy staging
+  once the VPS exists). `v*` tag: manual approval → prod. Nothing reaches prod without a green
+  pipeline.
 - **Containers:** multi-stage Dockerfiles, non-root runtime user, images tagged by git SHA.
   Compose per environment (dev: api, web, postgres, minio; staging/prod: + Caddy).
 - **Rollback:** redeploy the previous SHA tag (documented, one command).
@@ -184,9 +194,13 @@ Follow `docs/09-devops.md`. Current state: no pipeline yet — Phase 0 creates i
 9. MUST NOT overwrite or revert user work; if a conflict is found, stop and report.
 10. MUST report at the end: files changed, commands run, tests executed (with results), and known
     limitations or deferred items. "It should work" is not a valid claim — show the evidence.
-11. Before running any project command, MUST check `package.json` / compose files for the actual
-    script. **Do not invent commands.** Until Phase 0 creates the tooling, only `git` and standard
-    shell utilities are available in this repo.
+11. MUST NOT claim work done until the security & quality gates are green: local fast gates pass
+    (`npm run lint` with zero warnings, `npm run audit`, `npm run scan:sast`, `npm run scan:trivy:fs`,
+    full test suite, typecheck) **and** the CI run for the change is green including the DAST gate
+    (Phase 2.5, `docs/09-devops.md`). A red or missing gate means the work is not done — fix or report
+    the blocker, never declare done over it.
+12. Before running any project command, MUST check `package.json` / compose files for the actual
+    script. **Do not invent commands.**
 
 ## J. Tool Responsibilities
 
@@ -261,6 +275,8 @@ A task is done only when **all** hold:
 - [ ] The requirement (cited from `docs/`) is satisfied.
 - [ ] Code follows this file and existing conventions; no `any`/TODO debt without a tracker note.
 - [ ] Tests written/updated and **executed** — results reported honestly.
+- [ ] Security & quality gates green: local fast gates (typecheck, lint 0 warnings, full tests,
+      Semgrep, Trivy fs) **and** CI green including DAST (§I.11) — evidence shown in the report.
 - [ ] No PHI in logs/fixtures; audit rows written for sensitive operations; RBAC respected.
 - [ ] No destructive or unapproved data/infra changes.
 - [ ] Relevant docs (and Obsidian summaries for design changes) updated.

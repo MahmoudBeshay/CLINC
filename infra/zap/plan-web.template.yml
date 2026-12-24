@@ -1,0 +1,34 @@
+# DAST web scan plan — ZAP Automation Framework, anonymous spider (rendered
+# per run by scripts/security-gates.mjs into e2e/reports/zap/, git-ignored).
+#
+# Placeholder: {{WEB_TARGET}} — web app base URL as reachable from the ZAP
+# container.
+#
+# Public/login surfaces only — no credentials (the authenticated surface is
+# covered by the two API plans). A plain (non-AJAX) spider is intentional:
+# the gate's job is header/passive hygiene on the public surface, not app
+# behavior.
+env:
+  contexts:
+    - name: cms-web
+      urls:
+        - {{WEB_TARGET}}
+  parameters:
+    progressToStdout: true
+    # Hard cap (seconds) — see infra/zap/README.md, "Cadence".
+    maxDuration: 240
+jobs:
+  - type: spider
+    parameters:
+      context: cms-web
+      maxDuration: 3
+      maxDepth: 4
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 60
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: zap-web.json
+      reportTitle: DAST web scan (anonymous)

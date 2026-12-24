@@ -62,18 +62,36 @@ npm run lint                         # ESLint (flat config)
 CI (`.github/workflows/ci.yml`) runs the same gates on every PR to `main`; nothing reaches
 `main` without a green pipeline. See `docs/08-testing-strategy.md` and `docs/09-devops.md`.
 
+## Security gates
+
+Phase 2.5 quality gates (design: `docs/09-devops.md` §Security scanning). Scanner commands run
+through `scripts/security-gates.mjs` with Docker images, so local (Windows) and CI (ubuntu)
+behavior is identical — no local scanner binaries needed.
+
+| Command                                         | Gate                                                      | Prerequisite                                                                                                                          |
+| ----------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run audit`                                 | dependency audit (moderate+) vs versioned `.sca-baseline` | none                                                                                                                                  |
+| `npm run scan:sast`                             | Semgrep SAST over `src/` dirs (any finding fails)         | Docker                                                                                                                                |
+| `npm run scan:trivy:fs`                         | Trivy lockfile vulns + committed secrets (MEDIUM+ fails)  | Docker                                                                                                                                |
+| `npm run e2e`                                   | Playwright core loops (`e2e/`, workers: 1)                | full stack up + **fresh seed**: `docker compose up -d && npm run db:reset`, and `npx playwright install chromium` (once, from `e2e/`) |
+| `node scripts/security-gates.mjs load` / `dast` | k6 load smoke / ZAP DAST baseline (CI `main` only)        | later Phase 2.5 tasks (stubs today)                                                                                                   |
+
+The E2E gate needs a reset database before every run (`npm run db:reset`): the patient loop owns
+phone `+201002000001` and the OTP rate limit is 5 req/min/phone, which is why the suite runs
+single-worker. The CI `verify` job runs `npm run e2e` exactly as documented here.
+
 ## Documentation
 
-| Doc | What |
-| --- | --- |
-| `docs/01-prd.md` | Requirements, users, non-goals |
-| `docs/02-roles-permissions.md` | RBAC matrix |
-| `docs/03-workflows.md` | End-to-end workflows (W1–W8) |
-| `docs/04-architecture.md` | System architecture |
-| `docs/05-data-model.md` | ERD & schema |
-| `docs/06-api-design.md` | REST API + error codes |
-| `docs/07-threat-model.md` | STRIDE threat model, ASVS L1 gate |
-| `docs/08-testing-strategy.md` | Test strategy |
-| `docs/09-devops.md` | DevOps: CI/CD, backups, monitoring |
-| `docs/10-roadmap.md` | Phases, gates, MVP acceptance criteria |
-| `docs/adr/README.md` | Architecture decision records |
+| Doc                            | What                                   |
+| ------------------------------ | -------------------------------------- |
+| `docs/01-prd.md`               | Requirements, users, non-goals         |
+| `docs/02-roles-permissions.md` | RBAC matrix                            |
+| `docs/03-workflows.md`         | End-to-end workflows (W1–W8)           |
+| `docs/04-architecture.md`      | System architecture                    |
+| `docs/05-data-model.md`        | ERD & schema                           |
+| `docs/06-api-design.md`        | REST API + error codes                 |
+| `docs/07-threat-model.md`      | STRIDE threat model, ASVS L1 gate      |
+| `docs/08-testing-strategy.md`  | Test strategy                          |
+| `docs/09-devops.md`            | DevOps: CI/CD, backups, monitoring     |
+| `docs/10-roadmap.md`           | Phases, gates, MVP acceptance criteria |
+| `docs/adr/README.md`           | Architecture decision records          |

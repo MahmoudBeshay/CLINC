@@ -4,6 +4,7 @@ import { INestApplication } from '@nestjs/common';
 import { createTestApp, request as Request } from './helpers/test-app';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { AppointmentStatus, StaffRole } from '@prisma/client';
+import { cairoDate, toCairoDayKey, addDays } from '../src/slots/cairo-tz';
 
 /**
  * Appointment lists (docs/06-api-design.md): staff branch-scoped list + today,
@@ -66,9 +67,13 @@ describe('appointment lists (staff branch-scoped, patient self-scoped)', () => {
     });
 
     // Seed: one today in A, one in B, one later (tomorrow) in A.
-    await mk('a1', 'ls-a', 'ls-pu-a', new Date(Date.now() + 5 * 3600_000)); // today, a few hours out
-    await mk('b1', 'ls-b', 'ls-pu-b', new Date(Date.now() + 6 * 3600_000));
-    await mk('a2', 'ls-a', 'ls-pu-a', new Date(Date.now() + 30 * 3600_000), 'CANCELLED');
+    // Cairo-day-anchored (not `now + h`) so the Cairo-day assertions hold at any run time —
+    // reusing the app's own tz helpers (see appointments.service today-list dayRange).
+    const [ty, tm, td] = toCairoDayKey(new Date()).split('-').map(Number);
+    const atNineCairo = (d: Date) => new Date(d.getTime() + 9 * 3600_000);
+    await mk('a1', 'ls-a', 'ls-pu-a', atNineCairo(cairoDate(ty, tm, td))); // today 09:00 Cairo
+    await mk('b1', 'ls-b', 'ls-pu-b', new Date(Date.now() + 6 * 3600_000)); // no Cairo-day expectation; branch-scoping fixture only
+    await mk('a2', 'ls-a', 'ls-pu-a', atNineCairo(addDays(cairoDate(ty, tm, td), 1)), 'CANCELLED'); // tomorrow 09:00 Cairo
   });
 
   afterAll(async () => {
@@ -102,8 +107,8 @@ describe('appointment lists (staff branch-scoped, patient self-scoped)', () => {
       .set('Authorization', `Bearer ${tokens['ls-recept-a']}`);
     expect(res.status).toBe(200);
     const ids = res.body.data.map((x: { id: string }) => x.id);
-    expect(ids).toContain('ls-a1'); // today + 5h, branch A
-    expect(ids).not.toContain('ls-a2'); // +30h -> tomorrow
+    expect(ids).toContain('ls-a1'); // today 09:00 Cairo, branch A
+    expect(ids).not.toContain('ls-a2'); // tomorrow 09:00 Cairo
     expect(ids).not.toContain('ls-b1'); // other branch
 
     // Task 12 dashboard: rows carry the doctor name (column + DOC self-filter)
