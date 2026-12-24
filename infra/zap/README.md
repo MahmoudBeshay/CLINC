@@ -56,6 +56,16 @@ Note: the AF `script` job's `action: add` cannot carry a script type ("Script do
 define a type" — verified 2.17.1); the scripts-directory convention (subfolder = type) via
 `action: loaddir` is the supported path.
 
+Container plumbing: the plan (in) and report (out) travel through a bind mount of the
+git-ignored `e2e/reports/zap/` dir at `/zap/wrk`. The token-bearing `scripts-*/httpSender/`
+tree is **copied into the container with `docker cp` after `docker create`** (the plan runs
+via `docker start -a`), not read from the mount: on the CI runner (2026-12-24, deterministic
+across re-runs) the mounted plan file was visible in the container while the script
+subdirectories were not ("Loaded 0 script(s)"); the same mount works on dev machines, so the
+scripts avoid the host mount entirely to keep the gate platform-independent. A preflight
+container check that the rendered plans are visible in the mount fails the gate early with
+a clear message if that assumption ever breaks again.
+
 ### Gate proofs (fixture server)
 
 `infra/zap/fixture-server.mjs` is a tiny committed Node HTTP fixture (default port 3999)
