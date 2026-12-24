@@ -58,7 +58,10 @@ define a type" — verified 2.17.1); the scripts-directory convention (subfolder
 ScriptType name, which is lowercase `httpsender` (verified by decompiling
 `LoadDirScriptAction` in `scripts-release-45.20.0.zap`, 2.17.1): on case-insensitive
 filesystems (Windows dev boxes) a wrong case silently works, on Linux (CI) it fails with
-"Loaded 0 script(s)" — the 2026-12-24 `verify` failure.
+"Loaded 0 script(s)" — the 2026-12-24 `verify` failure. The `report` job writes back through
+the same mount, so the runner opens the rendered dir (`chmod 777`) for ZAP's uid-1000 user —
+on Linux CI the host-owned 0755 dir otherwise fails the report write with
+AccessDeniedException (same incident; no-op on Windows).
 
 ### Gate proofs (fixture server)
 
