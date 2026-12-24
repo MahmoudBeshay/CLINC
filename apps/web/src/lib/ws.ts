@@ -8,7 +8,10 @@
  *
  * Reconnect: on `close` the socket retries with a 3s backoff, up to 5 tries;
  * after that it gives up and reports `connection_lost` — the page falls back
- * to a manual reload (REST keeps working in the meantime).
+ * to a manual reload (REST keeps working in the meantime). A 4401 close
+ * (auth failure) is terminal: retrying with the same token can never
+ * succeed, so the socket reports `unauthorized` immediately and does not
+ * retry.
  */
 export const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? 'ws://localhost:3001/api/v1/ws';
 
@@ -25,9 +28,10 @@ export interface ChatSocket {
 /**
  * Open the chat socket. `onMsg` receives every parsed frame as
  * (event, data); `onErr` receives server `chat:error` codes AND the local
- * `'connection_lost'` code once retries are exhausted. The optional `onOpen`
- * fires every time the socket (re)opens — callers re-join their thread
- * there, because the server drops all rooms on close.
+ * `'connection_lost'` code once retries are exhausted, plus `'unauthorized'`
+ * when the gateway closes with 4401 (auth failure — no retry is attempted).
+ * The optional `onOpen` fires every time the socket (re)opens — callers re-join
+ * their thread there, because the server drops all rooms on close.
  */
 export function connect(
   token: string,
@@ -57,8 +61,16 @@ export function connect(
     socket.onerror = () => {
       /* the close event follows and drives the retry logic */
     };
-    socket.onclose = () => {
+    socket.onclose = (e: CloseEvent) => {
       if (manualClose) return;
+      if (e.code === 4401) {
+        // Auth failed (R13): the access token is invalid or expired —
+        // retrying with the same token can never succeed, so take the
+        // terminal error path now instead of burning the 3s x 5 budget.
+        if (retryTimer !== null) window.clearTimeout(retryTimer);
+        onErr('unauthorized');
+        return;
+      }
       attempts += 1;
       if (attempts > MAX_RETRIES) {
         onErr('connection_lost');
