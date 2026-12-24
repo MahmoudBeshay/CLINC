@@ -110,6 +110,11 @@ describe('patient portal API (Phase 3, Task 11)', () => {
     await app.listen(0);
 
     // Branch (default taxRate 0 — invoice totals are exact), staff, doctor.
+    // Order-independence: vitest orders files by cached durations, so this
+    // file may run after seed-reset.test.ts, whose resetDatabase() seeds a
+    // lab test with nameEn 'CBC' (nameEn is @unique). Remove the seeded row
+    // so the fixture below can create it regardless of suite ordering.
+    await prisma.labTest.deleteMany({ where: { nameEn: 'CBC' } });
     await prisma.branch.create({ data: { id: BR_A, name: 'Portal A' } });
     const mkStaff = async (id: string, role: StaffRole, branchId: string) => {
       await prisma.user.create({
