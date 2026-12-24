@@ -473,3 +473,357 @@ describe('RBAC + branch sweep: clinical endpoints (Phase 2)', () => {
     await row(U.recA, 'get', url, undefined, 403, 'forbidden');
   });
 });
+
+/**
+ * RBAC + branch sweep over every Phase-3 endpoint (Task 17; role matrix in
+ * docs/02-roles-permissions.md + design rulings R1–R14). Every row asserts the
+ * status the Phase-3 feature tests already pin (invoices.test.ts,
+ * payments.test.ts, reports.test.ts, chat.test.ts, chat-files.test.ts) —
+ * expectation class: allowed -> 2xx/400/404/409/503 (never 403); denied ->
+ * 403 or 404. Portal-type mismatch is 401, not 403 (ADR-0005).
+ *
+ * Branch/role rulings, per endpoint:
+ * - Invoices: BA-B/REC-B against a branch-a invoice READ/PATCH/PAYMENT -> 404
+ *   invoice_not_found (no existence leak). DOC reads ONLY own-visit invoices:
+ *   own -> 200, foreign or visit-less -> 404 invoice_not_found (ownership
+ *   check before branch scope, pinned by invoices.test.ts). DOC may not
+ *   create/patch/pay -> 403 at the @Roles guard. Creating for a patient
+ *   outside the caller's branches -> 403 branch_forbidden (patient is global;
+ *   the creator branch scopes the invoice).
+ * - void/refund: SA/BA only. REC/DOC -> 403 (role guard, fires before the
+ *   invoice lookup); BA-B -> 404 invoice_not_found (scoped load, 404 chain).
+ * - Reports: SA/BA only (R10). BA with ?branch= outside scope -> 403
+ *   branch_forbidden (service); REC/DOC -> 403 forbidden (route guard).
+ * - Chat: doctors have NO chat access (docs/02) — 403 forbidden on the four
+ *   ChatTokenGuard/RolesGuard routes. /chat/me is a patient-portal route:
+ *   any staff token is a portal-type mismatch -> 401 unauthorized (ADR-0005,
+ *   same class as a patient token on a staff route). Patient self-scope ->
+ *   404 thread_not_found (never 403, no existence leak).
+ * - POST /chat/files in the test env (STORAGE_DRIVER=none): allowed roles hit
+ *   the defined 503 storage_unavailable AFTER passing the guard — pinning the
+ *   guard vs storage ordering (DOC still gets 403 first).
+ */
+describe('RBAC + branch sweep: Phase 3 endpoints (billing, reports, chat)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  const tokens: Record<string, string> = {};
+  const patientTokens: Record<string, string> = {};
+  let phoneSeq = 990_000;
+
+  const P3_PASSWORD = 'RbacP3-Test-Password-1!';
+  // Fixed OTP code so the fixture can mint patient tokens via the real OTP
+  // flow (same pattern as chat.test.ts).
+  const hadDevOtp = 'DEV_OTP' in process.env;
+  const BR_A = 'p3-br-a';
+  const BR_B = 'p3-br-b';
+  const U = {
+    sa: 'p3-user-sa',
+    baA: 'p3-user-ba-a',
+    baB: 'p3-user-ba-b',
+    recA: 'p3-user-rec-a',
+    recB: 'p3-user-rec-b',
+    docA1: 'p3-user-doc-a1',
+    docA2: 'p3-user-doc-a2',
+    docB: 'p3-user-doc-b',
+  };
+  const DOCROW = 'p3-docrow-a1';
+  const PAT = 'p3-pat-1';
+  const CP1 = { user: 'p3-cp-usr-1', id: 'p3-cp-1', phone: '+20109631102', nameAr: 'مريض ف3 أ' };
+  const CP2 = { user: 'p3-cp-usr-2', id: 'p3-cp-2', phone: '+20109631103', nameAr: 'مريض ف3 ب' };
+
+  let invVisit = ''; // branch A, attached to DOC_A1's own walk-in visit (OPEN)
+  let invManual = ''; // branch A, no visit (OPEN) — PATCH/PAYMENT rows
+  let invVoid = ''; // branch A, no visit (OPEN) — void rows
+  let invRefund = ''; // branch A, no visit (PAID 100) — refund rows
+  let thread1 = ''; // CP1's thread (branch A)
+  const RANGE = { from: '2026-01-01', to: '2026-01-31' };
+  const REPORTS = ['/reports/revenue', '/reports/by-doctor', '/reports/unpaid', '/reports/lab'] as const;
+
+  const staff = async (id: string, role: StaffRole, branchId?: string) => {
+    const phone = `+2018${phoneSeq++}`;
+    await prisma.user.create({
+      data: { id, fullName: id, phone, passwordHash: await argon2.hash(P3_PASSWORD), role },
+    });
+    if (branchId) await prisma.staffAssignment.create({ data: { userId: id, branchId } });
+    const res = await Request(app.getHttpServer())
+      .post('/api/v1/auth/staff/login')
+      .send({ phone, password: P3_PASSWORD });
+    expect(res.status).toBe(201);
+    tokens[id] = res.body.accessToken;
+  };
+
+  type Method = 'get' | 'post' | 'patch' | 'delete';
+  const call = (who: string, method: Method, url: string, body?: Record<string, unknown>) => {
+    const token = patientTokens[who] ?? tokens[who];
+    const r = Request(app.getHttpServer())[method](url).set('Authorization', `Bearer ${token}`);
+    return body === undefined ? r : r.send(body);
+  };
+  // Multipart upload (RFC 7578 filename required — see chat-files.test.ts).
+  const upload = (who: string, buffer: Buffer, contentType: string) =>
+    Request(app.getHttpServer())
+      .post('/api/v1/chat/files')
+      .set('Authorization', `Bearer ${patientTokens[who] ?? tokens[who]}`)
+      .attach('file', buffer, { filename: 'upload.pdf', contentType });
+  const row = async (
+    who: string,
+    method: Method,
+    url: string,
+    body: Record<string, unknown> | undefined,
+    status: number,
+    code?: string
+  ) => {
+    const res = await call(who, method, url, body);
+    expect(res.status, `${who} -> ${method.toUpperCase()} ${url}`).toBe(status);
+    if (code) expect(res.body.error.code, `${who} code -> ${method.toUpperCase()} ${url}`).toBe(code);
+  };
+
+  const newInvoice = async (who: string, visitId?: string): Promise<string> => {
+    const res = await call(who, 'post', '/api/v1/invoices', {
+      patientId: PAT,
+      ...(visitId ? { visitId } : {}),
+      items: [{ description: 'خدمة', qty: 1, unitPrice: 100, itemType: 'OTHER' }],
+    });
+    expect(res.status).toBe(201);
+    return res.body.data.id as string;
+  };
+
+  beforeAll(async () => {
+    if (!hadDevOtp) process.env.DEV_OTP = '123456';
+    ({ app, prisma } = await createTestApp());
+    await app.listen(0);
+
+    // Tax 0 branch for clean totals (100.00 per single item).
+    await prisma.branch.create({ data: { id: BR_A, name: 'Sweep3 A', taxRate: '0.00' } });
+    await prisma.branch.create({ data: { id: BR_B, name: 'Sweep3 B', taxRate: '0.00' } });
+
+    await staff(U.sa, StaffRole.SUPER_ADMIN);
+    await staff(U.baA, StaffRole.BRANCH_ADMIN, BR_A);
+    await staff(U.baB, StaffRole.BRANCH_ADMIN, BR_B);
+    await staff(U.recA, StaffRole.RECEPTIONIST, BR_A);
+    await staff(U.recB, StaffRole.RECEPTIONIST, BR_B);
+    await staff(U.docA1, StaffRole.DOCTOR, BR_A);
+    await staff(U.docA2, StaffRole.DOCTOR, BR_A);
+    await staff(U.docB, StaffRole.DOCTOR, BR_B);
+    await prisma.doctor.create({ data: { id: DOCROW, userId: U.docA1, slotMinutes: 15 } });
+    await prisma.doctorBranch.create({
+      data: { doctorId: DOCROW, branchId: BR_A, consultationFee: '200.00' },
+    });
+
+    // Global patient, creator branch A (invoices are scoped through it).
+    await prisma.patient.create({
+      data: { id: PAT, fullNameAr: 'فازة 3', mobile: '+20109631101', createdByBranchId: BR_A },
+    });
+
+    const mkPatient = async (p: typeof CP1, branchId: string) => {
+      await prisma.user.create({
+        data: { id: p.user, fullName: p.nameAr, phone: p.phone, isPatientAccount: true },
+      });
+      await prisma.patient.create({
+        data: { id: p.id, userId: p.user, fullNameAr: p.nameAr, mobile: p.phone, createdByBranchId: branchId },
+      });
+      const req = await Request(app.getHttpServer())
+        .post('/api/v1/auth/patient/otp/request')
+        .send({ phone: p.phone });
+      expect(req.status).toBe(200);
+      const ver = await Request(app.getHttpServer())
+        .post('/api/v1/auth/patient/otp/verify')
+        .send({ phone: p.phone, code: '123456' });
+      expect(ver.status).toBe(201);
+      patientTokens[p.user] = ver.body.data.access;
+    };
+    await mkPatient(CP1, BR_A);
+    await mkPatient(CP2, BR_B);
+
+    // DOC_A1's own walk-in visit (branch A) + an invoice attached to it.
+    const v = await call(U.recA, 'post', '/api/v1/visits', {
+      patientId: PAT,
+      doctorId: U.docA1,
+      branchId: BR_A,
+    });
+    expect(v.status).toBe(201);
+    invVisit = await newInvoice(U.recA, v.body.data.id as string);
+    invManual = await newInvoice(U.recA);
+    invVoid = await newInvoice(U.recA);
+    invRefund = await newInvoice(U.recA);
+    const paid = await call(U.recA, 'post', `/api/v1/invoices/${invRefund}/payments`, {
+      amount: 100,
+      method: 'CASH',
+    });
+    expect(paid.status).toBe(201);
+
+    // CP1's lazily-created thread (branch A per R11).
+    const me = await call(CP1.user, 'get', '/api/v1/chat/me');
+    expect(me.status).toBe(200);
+    thread1 = me.body.data.threadId as string;
+  });
+
+  afterAll(async () => {
+    if (!hadDevOtp) delete process.env.DEV_OTP;
+    await app.close();
+  });
+
+  it('GET /invoices: SA/BA(A/B)/REC(A/B)/DOC -> 200 (list is role-scoped in the service)', async () => {
+    for (const who of [U.sa, U.baA, U.baB, U.recA, U.recB, U.docA1]) {
+      const res = await call(who, 'get', '/api/v1/invoices');
+      expect(res.status, who).toBe(200);
+    }
+  });
+
+  it('POST /invoices: SA/BA-A/REC-A -> 201; BA-B/REC-B on a br-a patient -> 403 branch_forbidden; DOC -> 403', async () => {
+    await row(U.sa, 'post', '/api/v1/invoices', {
+      patientId: PAT,
+      items: [{ description: 'خدمة', qty: 1, unitPrice: 100, itemType: 'OTHER' }],
+    }, 201);
+    await row(U.baA, 'post', '/api/v1/invoices', {
+      patientId: PAT,
+      items: [{ description: 'خدمة', qty: 1, unitPrice: 100, itemType: 'OTHER' }],
+    }, 201);
+    await row(U.recA, 'post', '/api/v1/invoices', {
+      patientId: PAT,
+      items: [{ description: 'خدمة', qty: 1, unitPrice: 100, itemType: 'OTHER' }],
+    }, 201);
+    await row(U.baB, 'post', '/api/v1/invoices', {
+      patientId: PAT,
+      items: [{ description: 'خدمة', qty: 1, unitPrice: 100, itemType: 'OTHER' }],
+    }, 403, 'branch_forbidden');
+    await row(U.recB, 'post', '/api/v1/invoices', {
+      patientId: PAT,
+      items: [{ description: 'خدمة', qty: 1, unitPrice: 100, itemType: 'OTHER' }],
+    }, 403, 'branch_forbidden');
+    await row(U.docA1, 'post', '/api/v1/invoices', {
+      patientId: PAT,
+      items: [{ description: 'خدمة', qty: 1, unitPrice: 100, itemType: 'OTHER' }],
+    }, 403, 'forbidden');
+  });
+
+  it('GET /invoices/{id} (own-visit invoice): SA/BA-A/REC-A/DOC-own -> 200; BA-B/REC-B/foreign DOCs -> 404 invoice_not_found', async () => {
+    const url = `/api/v1/invoices/${invVisit}`;
+    await row(U.sa, 'get', url, undefined, 200);
+    await row(U.baA, 'get', url, undefined, 200);
+    await row(U.recA, 'get', url, undefined, 200);
+    await row(U.docA1, 'get', url, undefined, 200);
+    // Ownership check first, then branch scope — both 404, no existence leak.
+    await row(U.docA2, 'get', url, undefined, 404, 'invoice_not_found');
+    await row(U.docB, 'get', url, undefined, 404, 'invoice_not_found');
+    await row(U.baB, 'get', url, undefined, 404, 'invoice_not_found');
+    await row(U.recB, 'get', url, undefined, 404, 'invoice_not_found');
+  });
+
+  it('PATCH /invoices/{id}: SA/BA-A/REC-A -> 200 (OPEN); BA-B/REC-B -> 404 invoice_not_found; DOC -> 403', async () => {
+    const url = `/api/v1/invoices/${invManual}`;
+    await row(U.sa, 'patch', url, { discount: 0 }, 200);
+    await row(U.baA, 'patch', url, { discount: 0 }, 200);
+    await row(U.recA, 'patch', url, { discount: 0 }, 200);
+    await row(U.baB, 'patch', url, { discount: 0 }, 404, 'invoice_not_found');
+    await row(U.recB, 'patch', url, { discount: 0 }, 404, 'invoice_not_found');
+    await row(U.docA1, 'patch', url, { discount: 0 }, 403, 'forbidden');
+  });
+
+  it('POST /invoices/{id}/payments: SA/BA-A/REC-A -> 201; BA-B/REC-B -> 404 invoice_not_found; DOC -> 403', async () => {
+    const url = `/api/v1/invoices/${invManual}/payments`;
+    const body = { amount: 1, method: 'CASH' };
+    await row(U.sa, 'post', url, body, 201);
+    await row(U.baA, 'post', url, body, 201);
+    await row(U.recA, 'post', url, body, 201);
+    await row(U.baB, 'post', url, body, 404, 'invoice_not_found');
+    await row(U.recB, 'post', url, body, 404, 'invoice_not_found');
+    await row(U.docA1, 'post', url, body, 403, 'forbidden');
+  });
+
+  it('POST /invoices/{id}/void: REC/DOC -> 403, BA-B -> 404 invoice_not_found; BA-A -> 200; 2nd void (SA) -> 409 invoice_void', async () => {
+    const url = `/api/v1/invoices/${invVoid}/void`;
+    const body = { reason: 'سويت إفالنك' };
+    await row(U.recA, 'post', url, body, 403, 'forbidden');
+    await row(U.docA1, 'post', url, body, 403, 'forbidden');
+    await row(U.baB, 'post', url, body, 404, 'invoice_not_found');
+    await row(U.baA, 'post', url, body, 200);
+    await row(U.sa, 'post', url, body, 409, 'invoice_void');
+  });
+
+  it('POST /invoices/{id}/refund: REC/DOC -> 403, BA-B -> 404 invoice_not_found; BA-A/SA -> 201', async () => {
+    const url = `/api/v1/invoices/${invRefund}/refund`;
+    await row(U.recA, 'post', url, { amount: 1 }, 403, 'forbidden');
+    await row(U.docA1, 'post', url, { amount: 1 }, 403, 'forbidden');
+    await row(U.baB, 'post', url, { amount: 1 }, 404, 'invoice_not_found');
+    await row(U.baA, 'post', url, { amount: 10 }, 201);
+    await row(U.sa, 'post', url, { amount: 90 }, 201);
+  });
+
+  it('GET /reports/{revenue|by-doctor|unpaid|lab}: SA/BA(A/B) -> 200; REC/DOC -> 403 forbidden (R10)', async () => {
+    for (const path of REPORTS) {
+      const url = `/api/v1${path}?from=${RANGE.from}&to=${RANGE.to}`;
+      await row(U.sa, 'get', url, undefined, 200);
+      await row(U.baA, 'get', url, undefined, 200);
+      await row(U.baB, 'get', url, undefined, 200);
+      await row(U.recA, 'get', url, undefined, 403, 'forbidden');
+      await row(U.docA1, 'get', url, undefined, 403, 'forbidden');
+    }
+  });
+
+  it('GET /reports/*: BA-B ?branch=<branch-a> -> 403 branch_forbidden (all four)', async () => {
+    for (const path of REPORTS) {
+      const url = `/api/v1${path}?from=${RANGE.from}&to=${RANGE.to}&branch=${BR_A}`;
+      await row(U.baB, 'get', url, undefined, 403, 'branch_forbidden');
+    }
+  });
+
+  it('GET /reports/*?format=csv: SA -> 200 text/csv (all four)', async () => {
+    for (const path of REPORTS) {
+      const url = `/api/v1${path}?from=${RANGE.from}&to=${RANGE.to}&format=csv`;
+      const res = await call(U.sa, 'get', url);
+      expect(res.status, path).toBe(200);
+      expect(res.headers['content-type'], path).toContain('text/csv');
+    }
+  });
+
+  it('GET /chat/threads: SA/BA-A/REC-A -> 200 (branch-scoped inbox); DOC -> 403 forbidden', async () => {
+    await row(U.sa, 'get', '/api/v1/chat/threads', undefined, 200);
+    await row(U.baA, 'get', '/api/v1/chat/threads', undefined, 200);
+    await row(U.recA, 'get', '/api/v1/chat/threads', undefined, 200);
+    await row(U.docA1, 'get', '/api/v1/chat/threads', undefined, 403, 'forbidden');
+  });
+
+  it('GET /chat/me: patient self -> 200 (own thread); staff token -> 401 (portal-type mismatch, ADR-0005)', async () => {
+    await row(CP1.user, 'get', '/api/v1/chat/me', undefined, 200);
+    // /chat/me is a patient-portal route: ANY staff token (incl. a doctor's)
+    // is rejected by portal type before any role check -> 401, not 403.
+    await row(U.docA1, 'get', '/api/v1/chat/me', undefined, 401, 'unauthorized');
+  });
+
+  it('GET /chat/threads/{id}/messages: SA/BA-A/REC-A/patient-own -> 200; DOC -> 403; patient-foreign -> 404 thread_not_found', async () => {
+    const url = `/api/v1/chat/threads/${thread1}/messages`;
+    await row(U.sa, 'get', url, undefined, 200);
+    await row(U.baA, 'get', url, undefined, 200);
+    await row(U.recA, 'get', url, undefined, 200);
+    await row(U.docA1, 'get', url, undefined, 403, 'forbidden');
+    await row(CP1.user, 'get', url, undefined, 200);
+    await row(CP2.user, 'get', url, undefined, 404, 'thread_not_found');
+  });
+
+  it('POST /chat/threads/{id}/messages: SA/BA-A/REC-A/patient-own -> 201; DOC -> 403; patient-foreign -> 404 thread_not_found', async () => {
+    const url = `/api/v1/chat/threads/${thread1}/messages`;
+    const body = (tag: string) => ({ body: `sweep3 ${tag}` });
+    await row(U.docA1, 'post', url, body('doc'), 403, 'forbidden');
+    await row(CP2.user, 'post', url, body('cp2'), 404, 'thread_not_found');
+    await row(U.baA, 'post', url, body('baa'), 201);
+    await row(U.recA, 'post', url, body('reca'), 201);
+    await row(U.sa, 'post', url, body('sa'), 201);
+    await row(CP1.user, 'post', url, body('cp1'), 201);
+  });
+
+  it('POST /chat/files: DOC -> 403 (guard first, no file needed); REC-A/patient -> 503 storage_unavailable (test env, STORAGE_DRIVER=none)', async () => {
+    // The guard runs before the file interceptor: no body reaches multer.
+    await row(U.docA1, 'post', '/api/v1/chat/files', {}, 403, 'forbidden');
+    const pdf = Buffer.from('%PDF-1.4 sweep3');
+    const rec = await upload(U.recA, pdf, 'application/pdf');
+    expect(rec.status).toBe(503);
+    expect(rec.body.error.code).toBe('storage_unavailable');
+    const pat = await upload(CP1.user, pdf, 'application/pdf');
+    expect(pat.status).toBe(503);
+    expect(pat.body.error.code).toBe('storage_unavailable');
+  });
+
+  it('patient token on a staff route: GET /invoices -> 401 (portal-type rejection, ADR-0005)', async () => {
+    await row(CP1.user, 'get', '/api/v1/invoices', undefined, 401, 'unauthorized');
+  });
+});
