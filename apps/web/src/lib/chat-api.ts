@@ -62,7 +62,9 @@ export interface UploadResult {
  * WS wire payloads ({ event, data } frames from chat.gateway.ts).
  * Events: chat:join -> chat:joined / chat:error, chat:send -> chat:msg
  * (room broadcast, includes the sender), chat:typing relay (excludes the
- * sender), errors as chat:error { code } with the REST envelope codes.
+ * sender), chat:thread (staff room, new thread's first message — the client
+ * refetches its thread list; visibility filtering stays server-side),
+ * errors as chat:error { code } with the REST envelope codes.
  */
 export interface WsJoinedData {
   threadId: string;
@@ -70,6 +72,11 @@ export interface WsJoinedData {
 export interface WsMsgData {
   threadId: string;
   message: ChatMessage;
+}
+export interface WsThreadData {
+  threadId: string;
+  /** The thread's creator branch; null for SA-only threads (R11). */
+  branchId: string | null;
 }
 export interface WsTypingData {
   threadId: string;

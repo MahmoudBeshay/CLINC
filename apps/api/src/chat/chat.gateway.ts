@@ -7,7 +7,7 @@ import { validate } from 'class-validator';
 import WebSocket from 'ws';
 import { StaffRole } from '@prisma/client';
 import { StaffPrincipal } from '../rbac/branch-scope.service';
-import { ChatService, MessageDto } from './chat.service';
+import { ChatService, MessageDto, SendResult } from './chat.service';
 import { SendChatMessageDto } from './chat.dto';
 import { SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
 
@@ -32,6 +32,9 @@ const CHAT_STAFF_ROLES: StaffRole[] = [
 
 const ACCESS_PREFIX = 'access.';
 
+/** All connected staff clients join this room at connect (new-thread events). */
+const STAFF_ROOM = 'staff';
+
 /**
  * Chat WebSocket gateway (Phase 3, Task 10, ADR-0007): the same NestJS
  * process and port as the HTTP app — one in-process gateway, no extra infra.
@@ -49,11 +52,18 @@ const ACCESS_PREFIX = 'access.';
  *     chat:send   { threadId, body?, files? } -> ChatService send (the SAME
  *                   core as REST: validation, R7 auto-reply, R8
  *                   notifications; file presigns inside the message DTO) ->
+ *                   the same broadcast methods as the REST controller:
  *                   'chat:msg' { threadId, message } to the room (all
- *                   members, including the sender)
+ *                   members, including the sender), the R7 auto-reply row
+ *                   as its own 'chat:msg', and 'chat:thread'
+ *                   { threadId, branchId } to the staff room when this was
+ *                   the thread's first message ever
  *     chat:typing { threadId } -> relay 'chat:typing' { threadId, from } to
  *                   the room EXCLUDING the sender — ephemeral, never
  *                   persisted, never audited
+ * - Staff clients join the `staff` room at connect time (new-thread events
+ *   only; clients refetch their thread list — visibility filtering stays
+ *   server-side in the list API). Patient clients do not.
  * - Errors are 'chat:error' { code } with the same codes as the REST
  *   envelope ({ error: { code } }): thread_not_found (self-scope is 404,
  *   never 403), forbidden (no chat role), chat_message_empty,
@@ -77,6 +87,9 @@ export class ChatGateway {
       return;
     }
     (client as AuthedClient).data = { principal };
+    // New-thread events reach every connected staff client (patients are not
+    // in the staff room — they have no inbox to refresh).
+    if (principal.type === 'staff') this.joinRoom(client as AuthedClient, STAFF_ROOM);
     client.on('close', () => this.leaveAllRooms(client as AuthedClient));
   }
 
@@ -114,7 +127,7 @@ export class ChatGateway {
       }
       throw err;
     }
-    this.joinRoom(client as AuthedClient, threadId);
+    this.joinRoom(client as AuthedClient, this.roomKey(threadId));
     this.sendEvent(client, 'chat:joined', { threadId });
   }
 
@@ -148,11 +161,11 @@ export class ChatGateway {
       return;
     }
 
-    let message: MessageDto;
+    let result: SendResult;
     try {
       // One core for REST and WS: visibility, R7 one-shot auto-reply, R8
       // notifications, file presigns inside the returned message DTO.
-      message =
+      result =
         principal.type === 'staff'
           ? await this.chat.send(principal, threadId, dto)
           : await this.chat.patientSend(principal.userId, threadId, dto);
@@ -165,8 +178,39 @@ export class ChatGateway {
       throw err;
     }
 
-    // Every room member, including the sender, receives the message.
-    this.emitToRoom(threadId, 'chat:msg', { threadId, message });
+    // The SAME fan-out as the REST path (deduplicated broadcast methods).
+    this.fanOutSend(threadId, result);
+  }
+
+  // ---------- broadcast methods (shared by the WS path and REST controller) ----------
+
+  /**
+   * ADR-0007 fan-out: every socket in the thread room — including the
+   * sender's own — receives the persisted message. The REST controller calls
+   * this after every successful send, so REST-created messages reach live
+   * clients exactly like WS-created ones.
+   */
+  broadcastMessage(threadId: string, message: MessageDto): void {
+    this.emitToRoom(this.roomKey(threadId), 'chat:msg', { threadId, message });
+  }
+
+  /**
+   * New-thread event for the staff room: fired when a thread's first message
+   * ever is persisted (REST or WS). Clients that do not know the threadId
+   * refetch their thread list; visibility filtering stays server-side in the
+   * list API (branch scope / R11 null-branch SA-only).
+   */
+  broadcastThread(threadId: string, branchId: string | null): void {
+    this.emitToRoom(STAFF_ROOM, 'chat:thread', { threadId, branchId });
+  }
+
+  /** Created message + the R7 auto-reply row when the send created it. */
+  private fanOutSend(threadId: string, result: SendResult): void {
+    this.broadcastMessage(threadId, result.message);
+    if (result.autoReply) {
+      this.broadcastMessage(threadId, result.autoReply);
+      this.broadcastThread(threadId, result.branchId);
+    }
   }
 
   @SubscribeMessage('chat:typing')
@@ -244,8 +288,7 @@ export class ChatGateway {
     return `thread:${threadId}`;
   }
 
-  private joinRoom(client: AuthedClient, threadId: string): void {
-    const key = this.roomKey(threadId);
+  private joinRoom(client: AuthedClient, key: string): void {
     let room = this.rooms.get(key);
     if (!room) {
       room = new Set();
@@ -261,8 +304,8 @@ export class ChatGateway {
     }
   }
 
-  private emitToRoom(threadId: string, event: string, data: Record<string, unknown>): void {
-    const room = this.rooms.get(this.roomKey(threadId));
+  private emitToRoom(key: string, event: string, data: Record<string, unknown>): void {
+    const room = this.rooms.get(key);
     if (!room) return;
     const frame = JSON.stringify({ event, data });
     for (const member of room) {

@@ -1,11 +1,17 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/language-provider';
 import { ApiError, StaffMe, apiFetch, getAccessToken } from '@/lib/api';
-import { ThreadListItem, createChatClient } from '@/lib/chat-api';
+import { ThreadListItem, WsThreadData, createChatClient } from '@/lib/chat-api';
+import { connect } from '@/lib/ws';
 import ChatThread from '@/components/chat-thread';
+
+/** Minimal guard for the chat:thread staff-room event (threadId is the payload). */
+function isWsThread(d: unknown): d is WsThreadData {
+  return typeof d === 'object' && d !== null && typeof (d as WsThreadData).threadId === 'string';
+}
 
 /**
  * Staff chat inbox (Phase 3, Task 14, workflow W6): branch-scoped thread
@@ -22,6 +28,10 @@ export default function StaffChatPage() {
   const [loadError, setLoadError] = useState<'forbidden' | 'error' | null>(null);
   const [threads, setThreads] = useState<ThreadListItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** Current list ids — the chat:thread event only triggers a refetch when
+   *  the thread is missing (a refresh of an existing thread is not needed:
+   *  previews update on open). */
+  const threadIdsRef = useRef<Set<string>>(new Set());
 
   const client = useMemo(
     () => createChatClient({ fetchJson: apiFetch, getToken: getAccessToken }),
@@ -32,6 +42,7 @@ export default function StaffChatPage() {
     try {
       const list = await client.threads();
       setThreads(list);
+      threadIdsRef.current = new Set(list.map((th) => th.threadId));
       setSelectedId((cur) => cur ?? list[0]?.threadId ?? null);
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) setLoadError('forbidden');
@@ -57,6 +68,29 @@ export default function StaffChatPage() {
       }
     })();
   }, [router, loadThreads]);
+
+  // Page-level socket (the per-thread ChatThread socket only receives its own
+  // room): the server puts every staff client in the `staff` room at connect
+  // time and pushes chat:thread when a thread's first message ever is sent.
+  // Visibility filtering stays server-side in the list API — the event only
+  // triggers a refetch when the thread is missing from the current list.
+  useEffect(() => {
+    if (!me) return;
+    const token = getAccessToken();
+    if (!token) return;
+    const sock = connect(
+      token,
+      (event, data) => {
+        if (event === 'chat:thread' && isWsThread(data) && !threadIdsRef.current.has(data.threadId)) {
+          void loadThreads();
+        }
+      },
+      () => {
+        /* Hint channel only: list-load errors surface through loadThreads. */
+      }
+    );
+    return () => sock.close();
+  }, [me, loadThreads]);
 
   const timeFmt = (iso: string): string =>
     new Date(iso).toLocaleTimeString(locale === 'ar' ? 'ar-EG' : 'en-GB', {

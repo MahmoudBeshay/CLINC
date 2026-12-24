@@ -7,6 +7,7 @@ import { PatientJwtGuard } from '../patients/patient-jwt.guard';
 import { StaffPrincipal } from '../rbac/branch-scope.service';
 import { RolesGuard } from '../rbac/roles.guard';
 import { Roles } from '../rbac/roles.decorator';
+import { ChatGateway } from './chat.gateway';
 import { ChatService } from './chat.service';
 import { SendChatMessageDto } from './chat.dto';
 
@@ -86,7 +87,10 @@ export class ChatTokenGuard implements CanActivate {
  */
 @Controller('chat')
 export class ChatController {
-  constructor(private readonly chat: ChatService) {}
+  constructor(
+    private readonly chat: ChatService,
+    private readonly gateway: ChatGateway,
+  ) {}
 
   @Get('me')
   @UseGuards(PatientJwtGuard)
@@ -120,11 +124,21 @@ export class ChatController {
   @Post('threads/:id/messages')
   @UseGuards(ChatTokenGuard)
   async send(@Param('id') id: string, @Body() dto: SendChatMessageDto, @Req() req: { user: ChatPrincipal }) {
-    const data =
+    const result =
       req.user.type === 'patient'
         ? await this.chat.patientSend(req.user.userId, id, dto)
         : await this.chat.send(req.user, id, dto);
-    return { data };
+    // ADR-0007 fan-out: the same broadcast the WS chat:send path uses — every
+    // socket in the room (including the REST sender's own) gets the created
+    // message and the R7 auto-reply row when this send created it. A non-null
+    // autoReply marks the thread's first message ever (see SendResult), which
+    // also notifies the staff room so connected inboxes refetch.
+    this.gateway.broadcastMessage(id, result.message);
+    if (result.autoReply) {
+      this.gateway.broadcastMessage(id, result.autoReply);
+      this.gateway.broadcastThread(id, result.branchId);
+    }
+    return { data: result.message };
   }
 }
 

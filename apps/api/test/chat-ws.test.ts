@@ -17,6 +17,12 @@ import { PrismaService } from '../src/prisma/prisma.service';
  *   persisted, never audited
  * - self-scoping over WS: a foreign patient's join -> chat:error
  *   { code: 'thread_not_found' } (never 403) and the client is not in the room
+ * - REST sends fan out over WS too (fix wave): the controller and the WS
+ *   path share the gateway broadcast methods — a message created via REST
+ *   reaches every socket in the room, the R7 auto-reply arrives as its own
+ *   chat:msg, and a brand-new thread (first message ever) emits chat:thread
+ *   { threadId, branchId } to the staff room (all staff sockets join it at
+ *   connect time; clients refetch their thread list on receipt)
  *
  * Wire format (platform-ws): JSON { event, data } in both directions.
  * Fixtures use the ch-ws-* prefix and mobiles unique across ALL test files
@@ -263,6 +269,72 @@ describe('chat WebSocket gateway (Phase 3, Task 10)', () => {
     // Ephemeral: no message row, no audit row.
     expect(await prisma.chatMessage.count({ where: { threadId: thread1 } })).toBe(before);
     expect(await prisma.auditLog.count({ where: { action: 'chat.typing' } })).toBe(0);
+  });
+
+  it('REST patient send fans out over WS: joined staff gets the message, the auto-reply as its own chat:msg, and chat:thread on a brand-new thread', async () => {
+    // P2's own thread — brand new (R11: branch = createdByBranchId = BR_B).
+    const me = await Request(app.getHttpServer())
+      .get('/api/v1/chat/me')
+      .set('Authorization', `Bearer ${patientTokens[P2.user]}`);
+    expect(me.status).toBe(200);
+    const thread2 = me.body.data.threadId as string;
+
+    const sa = await connect(port, `access.${staffTokens[U.sa]}`);
+    open.push(sa);
+    await join(sa, thread2);
+
+    const sent = await Request(app.getHttpServer())
+      .post(`/api/v1/chat/threads/${thread2}/messages`)
+      .set('Authorization', `Bearer ${patientTokens[P2.user]}`)
+      .send({ body: 'rest patient send' });
+    expect(sent.status).toBe(201);
+
+    // The REST-created message reaches the joined staff socket.
+    const toSa = await sa.next('chat:msg');
+    const msg = toSa.message as { threadId: string; body: string; senderType: string; autoReply: boolean };
+    expect(toSa.threadId).toBe(thread2);
+    expect(msg.threadId).toBe(thread2);
+    expect(msg.body).toBe('rest patient send');
+    expect(msg.senderType).toBe('PATIENT');
+    expect(msg.autoReply).toBe(false);
+
+    // The R7 auto-reply row arrives as its OWN chat:msg with the flag set.
+    const toSaAuto = await sa.next('chat:msg');
+    const auto = toSaAuto.message as { autoReply: boolean; senderType: string };
+    expect(toSaAuto.threadId).toBe(thread2);
+    expect(auto.autoReply).toBe(true);
+    expect(auto.senderType).toBe('STAFF');
+
+    // Brand-new thread (first message ever): the connected staff socket — in
+    // the staff room since connect time — gets chat:thread with the thread's
+    // creator branch.
+    const ev = await sa.next('chat:thread');
+    expect(ev.threadId).toBe(thread2);
+    expect(ev.branchId).toBe(BR_B);
+  });
+
+  it('REST staff send fans out over WS: the joined patient gets the message', async () => {
+    const me = await Request(app.getHttpServer())
+      .get('/api/v1/chat/me')
+      .set('Authorization', `Bearer ${patientTokens[P2.user]}`);
+    const thread2 = me.body.data.threadId as string;
+
+    const p2 = await connect(port, `access.${patientTokens[P2.user]}`);
+    open.push(p2);
+    await join(p2, thread2);
+
+    const sent = await Request(app.getHttpServer())
+      .post(`/api/v1/chat/threads/${thread2}/messages`)
+      .set('Authorization', `Bearer ${staffTokens[U.sa]}`)
+      .send({ body: 'rest staff send' });
+    expect(sent.status).toBe(201);
+
+    const toP2 = await p2.next('chat:msg');
+    const msg = toP2.message as { body: string; senderType: string; autoReply: boolean };
+    expect(toP2.threadId).toBe(thread2);
+    expect(msg.body).toBe('rest staff send');
+    expect(msg.senderType).toBe('STAFF');
+    expect(msg.autoReply).toBe(false);
   });
 
   it('patient cannot join a foreign thread (self-scope via WS) -> chat:error thread_not_found and no messages', async () => {

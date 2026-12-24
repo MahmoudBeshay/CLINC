@@ -58,6 +58,21 @@ export interface MessageDto {
   files: MessageFileDto[];
 }
 
+/**
+ * The shared send result (REST controller and WS gateway are both consumers):
+ * the created message, the R7 auto-reply row when this send created it
+ * (null otherwise — the one-shot check is per-thread, so a non-null
+ * autoReply also marks the thread's FIRST message ever: threads are lazily
+ * created by the patient's /chat/me, staff cannot send before that, and the
+ * first patient send always creates the auto-reply), and the thread's
+ * creator branch for the staff-room new-thread event.
+ */
+export interface SendResult {
+  message: MessageDto;
+  autoReply: MessageDto | null;
+  branchId: string | null;
+}
+
 const PREVIEW_CHARS = 80;
 
 type MessageWithFiles = Prisma.ChatMessageGetPayload<{ include: { files: true } }>;
@@ -149,13 +164,13 @@ export class ChatService {
   }
 
   /** Staff send: branch-scoped, then the shared send core (Task 10 reuses it for WS). */
-  async send(principal: StaffPrincipal, threadId: string, input: SendChatMessageDto): Promise<MessageDto> {
+  async send(principal: StaffPrincipal, threadId: string, input: SendChatMessageDto): Promise<SendResult> {
     const thread = await this.assertStaffThread(principal, threadId);
     return this.coreSend(thread, 'STAFF', principal.userId, input);
   }
 
   /** Patient send: own thread only, then the shared send core. */
-  async patientSend(patientUserId: string, threadId: string, input: SendChatMessageDto): Promise<MessageDto> {
+  async patientSend(patientUserId: string, threadId: string, input: SendChatMessageDto): Promise<SendResult> {
     const thread = await this.assertPatientThread(patientUserId, threadId);
     return this.coreSend(thread, 'PATIENT', patientUserId, input);
   }
@@ -167,7 +182,7 @@ export class ChatService {
     senderType: 'PATIENT' | 'STAFF',
     senderId: string,
     input: SendChatMessageDto,
-  ): Promise<MessageDto> {
+  ): Promise<SendResult> {
     const body = input.body ?? '';
     const files = input.files ?? [];
     if (body.length === 0 && files.length === 0) {
@@ -190,7 +205,7 @@ export class ChatService {
     }
 
     const now = new Date();
-    const message = await this.prisma.$transaction(async (tx) => {
+    const txResult = await this.prisma.$transaction(async (tx) => {
       // R7: per-thread advisory lock as the FIRST statement — serializes the
       // count + insert so concurrent first-sends cannot both see count 0 and
       // both insert an auto-reply (READ COMMITTED; released at commit).
@@ -222,8 +237,9 @@ export class ChatService {
           },
         },
       });
+      let autoReplyRow: { id: string } | null = null;
       if (senderType === 'PATIENT' && existingStaffOrAuto === 0) {
-        await tx.chatMessage.create({
+        autoReplyRow = await tx.chatMessage.create({
           data: {
             threadId: thread.id,
             senderType: 'STAFF',
@@ -234,15 +250,25 @@ export class ChatService {
           },
         });
       }
-      return created;
+      return { created, autoReplyRow };
     });
 
     await this.notifySend(thread, senderType, senderId);
     const stored = await this.prisma.chatMessage.findUniqueOrThrow({
-      where: { id: message.id },
+      where: { id: txResult.created.id },
       include: { files: true },
     });
-    return this.toMessageDto(stored);
+    const autoReplyStored = txResult.autoReplyRow
+      ? await this.prisma.chatMessage.findUniqueOrThrow({
+          where: { id: txResult.autoReplyRow.id },
+          include: { files: true },
+        })
+      : null;
+    return {
+      message: await this.toMessageDto(stored),
+      autoReply: autoReplyStored ? await this.toMessageDto(autoReplyStored) : null,
+      branchId: thread.branchId,
+    };
   }
 
   /**
