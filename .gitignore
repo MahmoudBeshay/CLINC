@@ -34,3 +34,5 @@ apps/web/tsconfig.tsbuildinfo
 
 # Requirements-interview state (local-only, not for the public remote).
 .pi/
+.vercel
+.env*
