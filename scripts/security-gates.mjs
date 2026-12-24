@@ -18,7 +18,7 @@
 //               (anonymous spider); baseline-0 vs infra/zap/README.md
 //   load        k6 availability load smoke (e2e/load/smoke.js, docker grafana/k6)
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -591,6 +591,14 @@ async function dast() {
     renderZapTemplate('plan-web.template.yml', { WEB_TARGET: web.url })
   );
   plans.push('plan-web.yml');
+
+  // The ZAP container runs as the image's default user (uid 1000, zap). Its
+  // report job WRITES /zap/wrk/*.json through the bind mount, so the mount
+  // source must be writable by that uid. On Linux CI the dir is owned by the
+  // host user (0755) and the write fails with AccessDeniedException (verified
+  // on the runner, 2026-12-24); on Windows the chmod is a no-op. The dir is
+  // git-ignored and already holds the rendered (dev-token) artifacts.
+  chmodSync(outDir, 0o777);
 
   for (const plan of plans) {
     console.log(`security-gates: dast — running ZAP plan ${plan}`);
