@@ -18,6 +18,10 @@ import { addDays, cairoDate, toCairoDayKey } from '../src/slots/cairo-tz';
  *   revenue range so D+1 stays payment-free); createdAt = D+1. -> unpaid.
  * - INV_B        (br-b, total 200), PAID: +200 on D, then manual refund -20
  *   on D+2 (status recomputes to PARTIALLY_PAID). -> revenue D + D+2.
+ * - INV_B2       (br-b, total 40), OPEN, no payments, createdAt D-2. ->
+ *   unpaid: second br-b row so the branch-scoped SA view can pin
+ *   createdAt-desc ordering (aUnpaid is br-a, so no single branch holds
+ *   the original two unpaid rows).
  * - INV_A_VOID   (br-a, total 30), VOID: +30 and auto-refund -30 both on D
  *   (nets to zero in revenue). -> excluded from unpaid/lab.
  * - INV_A_VISIT  (br-a, total 100, linked to rp-visit -> rp-docrow), PAID:
@@ -41,6 +45,7 @@ const INV = {
   aPaid: 'rp-inv-a-paid',
   aUnpaid: 'rp-inv-a-unpaid',
   b: 'rp-inv-b',
+  b2: 'rp-inv-b2',
   aVoid: 'rp-inv-a-void',
   aVisit: 'rp-inv-a-visit',
 };
@@ -290,6 +295,30 @@ describe('Reports API (Phase 3, Task 7)', () => {
         createdAt: at(3, 10),
       },
     });
+
+    // 6) br-b open invoice, no payments (total 40, createdAt D-2). Consultation
+    // line only (never LAB) and no payments -> invisible to revenue / by-doctor
+    // / lab; exists solely as a second br-b unpaid row (createdAt-desc pin).
+    await prisma.invoice.create({
+      data: {
+        id: INV.b2,
+        branchId: BR_B,
+        patientId: PAT,
+        status: InvoiceStatus.OPEN,
+        subtotal: '40.00',
+        total: '40.00',
+        currency: 'EGP',
+        taxRate: '0.00',
+        discount: '0.00',
+        issuedAt: at(-2, 9),
+        createdAt: at(-2, 8),
+      },
+    });
+    await prisma.invoiceItem.createMany({
+      data: [
+        { invoiceId: INV.b2, description: 'استشارة', qty: 1, unitPrice: '40.00', itemType: InvoiceItemType.CONSULTATION },
+      ],
+    });
   });
 
   afterAll(async () => {
@@ -299,12 +328,21 @@ describe('Reports API (Phase 3, Task 7)', () => {
   it('revenue: groups payments by Cairo day, refunds negative, void nets to zero, branch-scoped', async () => {
     const range = { from: key(0), to: key(2) };
 
-    const sa = await getReport(U.sa, '/reports/revenue', range);
-    expect(sa.status).toBe(200);
-    // D: 100 (aPaid) + 200 (b) + 30 - 30 (aVoid) = 300.00; D+2: -20.00.
+    // SA exact-array assertions are branch-scoped (?branch=) so payments from
+    // other suites in the shared cms_test DB can never enter the pinned views
+    // (the fixtures span both branches).
+    const saA = await getReport(U.sa, '/reports/revenue', { ...range, branch: BR_A });
+    expect(saA.status).toBe(200);
+    // br-a D..D+2: D: 100 (aPaid) + 30 - 30 (aVoid nets to zero) = 100.00.
+    // No row for D+1 or D+2 (no br-a payments those days).
+    expect(saA.body.data).toEqual([{ date: key(0), netEgp: '100.00' }]);
+
+    const saB = await getReport(U.sa, '/reports/revenue', { ...range, branch: BR_B });
+    expect(saB.status).toBe(200);
+    // br-b D..D+2: D: 200 (b); D+2: -20.00 (manual refund, negative).
     // No row for D+1 (no payments that day).
-    expect(sa.body.data).toEqual([
-      { date: key(0), netEgp: '300.00' },
+    expect(saB.body.data).toEqual([
+      { date: key(0), netEgp: '200.00' },
       { date: key(2), netEgp: '-20.00' },
     ]);
 
@@ -328,25 +366,28 @@ describe('Reports API (Phase 3, Task 7)', () => {
   });
 
   it('by-doctor: only visit-linked payments, grouped by doctor name', async () => {
-    // D+3 holds exactly the visit-linked payment.
-    const res = await getReport(U.sa, '/reports/by-doctor', { from: key(3), to: key(3) });
+    // D+3 holds exactly the visit-linked payment (br-a — the only branch with
+    // a visit-linked invoice; ?branch= keeps foreign suites' payments out).
+    const res = await getReport(U.sa, '/reports/by-doctor', { from: key(3), to: key(3), branch: BR_A });
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual([
       { doctorId: DOCROW, doctorName: U.docA, netEgp: '100.00' },
     ]);
 
     // Range D..D+2 has payments but none are visit-linked -> empty.
-    const empty = await getReport(U.sa, '/reports/by-doctor', { from: key(0), to: key(2) });
+    const empty = await getReport(U.sa, '/reports/by-doctor', { from: key(0), to: key(2), branch: BR_A });
     expect(empty.status).toBe(200);
     expect(empty.body.data).toEqual([]);
   });
 
   it('unpaid: OPEN/PARTIALLY_PAID with balance, createdAt desc; paid & void excluded; optional from/to', async () => {
-    const all = await getReport(U.sa, '/reports/unpaid', {});
-    expect(all.status).toBe(200);
-    expect(all.body.data).toHaveLength(2);
-    // createdAt desc: D+1 (aUnpaid) before D (b).
-    expect(all.body.data[0]).toMatchObject({
+    // SA exact-count assertions are branch-scoped (?branch=) so other suites'
+    // OPEN/PARTIALLY_PAID invoices in the shared cms_test DB can never enter
+    // the pinned views (aUnpaid on br-a; b + b2 on br-b).
+    const allA = await getReport(U.sa, '/reports/unpaid', { branch: BR_A });
+    expect(allA.status).toBe(200);
+    expect(allA.body.data).toHaveLength(1);
+    expect(allA.body.data[0]).toMatchObject({
       invoiceId: INV.aUnpaid,
       patientNameAr: 'تقرير',
       status: 'PARTIALLY_PAID',
@@ -354,21 +395,33 @@ describe('Reports API (Phase 3, Task 7)', () => {
       paid: '50.00',
       balance: '50.00',
     });
-    expect(typeof all.body.data[0].createdAt).toBe('string');
-    expect(all.body.data[1]).toMatchObject({
+    expect(typeof allA.body.data[0].createdAt).toBe('string');
+    const ids = allA.body.data.map((r: { invoiceId: string }) => r.invoiceId);
+    expect(ids).not.toContain(INV.aPaid); // PAID
+    expect(ids).not.toContain(INV.aVoid); // VOID
+    expect(ids).not.toContain(INV.aVisit); // PAID
+
+    // createdAt desc: D (b) before D-2 (b2).
+    const allB = await getReport(U.sa, '/reports/unpaid', { branch: BR_B });
+    expect(allB.status).toBe(200);
+    expect(allB.body.data).toHaveLength(2);
+    expect(allB.body.data[0]).toMatchObject({
       invoiceId: INV.b,
       status: 'PARTIALLY_PAID',
       total: '200.00',
       paid: '180.00',
       balance: '20.00',
     });
-    const ids = all.body.data.map((r: { invoiceId: string }) => r.invoiceId);
-    expect(ids).not.toContain(INV.aPaid); // PAID
-    expect(ids).not.toContain(INV.aVoid); // VOID
-    expect(ids).not.toContain(INV.aVisit); // PAID
+    expect(allB.body.data[1]).toMatchObject({
+      invoiceId: INV.b2,
+      status: 'OPEN',
+      total: '40.00',
+      paid: '0.00',
+      balance: '40.00',
+    });
 
     // Optional from/to on invoice.createdAt: D+1..D+2 keeps only aUnpaid.
-    const filtered = await getReport(U.sa, '/reports/unpaid', { from: key(1), to: key(2) });
+    const filtered = await getReport(U.sa, '/reports/unpaid', { branch: BR_A, from: key(1), to: key(2) });
     expect(filtered.status).toBe(200);
     expect(filtered.body.data).toHaveLength(1);
     expect(filtered.body.data[0].invoiceId).toBe(INV.aUnpaid);
@@ -381,7 +434,8 @@ describe('Reports API (Phase 3, Task 7)', () => {
   });
 
   it('lab: LAB lines of non-void invoices in range (R9 net = qty*unit - item discount)', async () => {
-    const res = await getReport(U.sa, '/reports/lab', { from: key(0), to: key(2) });
+    // br-a holds all LAB lines; ?branch= keeps foreign suites' LAB invoices out.
+    const res = await getReport(U.sa, '/reports/lab', { from: key(0), to: key(2), branch: BR_A });
     expect(res.status).toBe(200);
     expect(res.body.data).toHaveLength(2);
     const byItem = new Map<string, { item: string; issuedAt: string }>(
@@ -410,15 +464,17 @@ describe('Reports API (Phase 3, Task 7)', () => {
   });
 
   it('csv: format=csv -> text/csv + BOM + header row + rows; unpaid downloads as <report>.csv', async () => {
-    const rev = await getReport(U.sa, '/reports/revenue', { from: key(0), to: key(2), format: 'csv' });
+    // Branch-scoped (br-a) like the JSON revenue assertion: the pinned cell
+    // values are recomputed to br-a's net (100.00 on D; void nets to zero).
+    // The -20.00 refund value stays pinned by the br-b JSON assertion above.
+    const rev = await getReport(U.sa, '/reports/revenue', { from: key(0), to: key(2), branch: BR_A, format: 'csv' });
     expect(rev.status).toBe(200);
     expect(rev.headers['content-type']).toContain('text/csv');
     expect(rev.headers['content-type']).toContain('utf-8');
     expect(rev.headers['content-disposition']).toContain(`filename="revenue-${key(0)}-${key(2)}.csv"`);
     // UTF-8 BOM + header + first row.
     expect(rev.text.startsWith('\uFEFFdate,netEgp\n')).toBe(true);
-    expect(rev.text).toContain(`${key(0)},300.00`);
-    expect(rev.text).toContain(`${key(2)},-20.00`);
+    expect(rev.text).toContain(`${key(0)},100.00`);
 
     const unpaid = await getReport(U.sa, '/reports/unpaid', { format: 'csv' });
     expect(unpaid.status).toBe(200);

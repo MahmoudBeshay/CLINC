@@ -20,7 +20,9 @@ import { StaffRole } from '@prisma/client';
 const BR_A = 'ch-a';
 const BR_B = 'ch-b';
 const U = { sa: 'ch-usr-sa', baA: 'ch-usr-ba-a', recA: 'ch-usr-rec-a', docA: 'ch-usr-doc-a' };
-const P1 = { user: 'ch-usr-p1', id: 'ch-pat-1', phone: '+20109600201', nameAr: 'مريض شات أ' };
+// Mobile must be unique across ALL test files (shared cms_test DB, single
+// patient.mobile unique index): payments.test.ts owns +20109600201.
+const P1 = { user: 'ch-usr-p1', id: 'ch-pat-1', phone: '+20109608201', nameAr: 'مريض شات أ' };
 const P2 = { user: 'ch-usr-p2', id: 'ch-pat-2', phone: '+20109600202', nameAr: 'مريض شات ب' };
 const STAFF_PASSWORD = 'Chat-Test-Password-1!';
 const LONG_BODY = 'x'.repeat(120);
