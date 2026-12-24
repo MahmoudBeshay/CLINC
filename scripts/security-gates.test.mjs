@@ -52,6 +52,14 @@ test('unknown subcommand exits 2 with usage message', () => {
   assert.match(out, /usage/i, `expected a usage message, got:\n${out}`);
 });
 
+test('trivy-image without an image tag exits 2 with usage message', () => {
+  // Usage error (no image tags) — must not depend on Docker or a scanner image.
+  const { code, out } = run(['trivy-image']);
+  assert.equal(code, 2, `expected exit 2 (usage), got ${code}\n${out}`);
+  assert.match(out, /usage/i, `expected a usage message, got:\n${out}`);
+  assert.match(out, /at least one image/i, `expected the arg contract in the error, got:\n${out}`);
+});
+
 test('trivy-fs fails on a committed secret and passes after removal', () => {
   mkdirSync(fixturesDir, { recursive: true });
   writeFileSync(leakFile, `aws_access_key_id = ${FAKE_AWS_KEY}\n`);
