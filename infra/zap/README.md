@@ -43,7 +43,7 @@ the git-ignored `e2e/reports/zap/`:
 
 1. `plan-api-staff.yml` / `plan-api-patient.yml` (from `plan-api.template.yml`):
    a `script` job loads the rendered Graal.js HttpSender script
-   (`scripts-<user>/httpSender/auth-<user>.js`) which injects the fresh bearer token into
+   (`scripts-<user>/httpsender/auth-<user>.js`) which injects the fresh bearer token into
    every API request, then `openapi` (spec import) → `activeScan` (`API-Minimal`) →
    `passiveScan-wait` → `report` (traditional JSON: `zap-api-<user>.json`).
 2. `plan-web.yml` (from `plan-web.template.yml`): anonymous `spider` → `passiveScan-wait` →
@@ -54,17 +54,11 @@ site), and evaluates it against the baseline below.
 
 Note: the AF `script` job's `action: add` cannot carry a script type ("Script does not
 define a type" — verified 2.17.1); the scripts-directory convention (subfolder = type) via
-`action: loaddir` is the supported path.
-
-Container plumbing: the plan (in) and report (out) travel through a bind mount of the
-git-ignored `e2e/reports/zap/` dir at `/zap/wrk`. The token-bearing `scripts-*/httpSender/`
-tree is **copied into the container with `docker cp` after `docker create`** (the plan runs
-via `docker start -a`), not read from the mount: on the CI runner (2026-12-24, deterministic
-across re-runs) the mounted plan file was visible in the container while the script
-subdirectories were not ("Loaded 0 script(s)"); the same mount works on dev machines, so the
-scripts avoid the host mount entirely to keep the gate platform-independent. A preflight
-container check that the rendered plans are visible in the mount fails the gate early with
-a clear message if that assumption ever breaks again.
+`action: loaddir` is the supported path. The subfolder name is matched **exactly** against the
+ScriptType name, which is lowercase `httpsender` (verified by decompiling
+`LoadDirScriptAction` in `scripts-release-45.20.0.zap`, 2.17.1): on case-insensitive
+filesystems (Windows dev boxes) a wrong case silently works, on Linux (CI) it fails with
+"Loaded 0 script(s)" — the 2026-12-24 `verify` failure.
 
 ### Gate proofs (fixture server)
 

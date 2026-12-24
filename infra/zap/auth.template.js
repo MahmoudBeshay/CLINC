@@ -11,7 +11,8 @@
 //
 // Shape mirrors ZAP's bundled "AddZapHeader GraalJS.js" template (top-level
 // sendingRequest/responseReceived functions). The script TYPE comes from the
-// httpSender/ subfolder it is loaded from (AF `script` job, action: loaddir).
+// httpsender/ subfolder it is loaded from (AF `script` job, action: loaddir;
+// the subfolder name must match the lowercase ScriptType name exactly).
 function sendingRequest(msg, initiator, helper) {
     var uri = msg.getRequestHeader().getURI().toString();
     if (uri.indexOf("{{API_TARGET}}") !== -1) {
