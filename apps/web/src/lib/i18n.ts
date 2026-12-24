@@ -189,6 +189,21 @@ const en = {
   paymentRecorded: 'Payment recorded',
   invoiceVoided: 'Invoice voided',
   refundRecorded: 'Refund recorded',
+  /* Staff reports (Phase 3, Task 13) */
+  reports: 'Reports',
+  revenue: 'Daily revenue',
+  byDoctor: 'By doctor',
+  unpaid: 'Unpaid invoices',
+  labRevenue: 'Lab revenue',
+  from: 'From',
+  to: 'To',
+  exportCsv: 'Download CSV',
+  noData: 'No data',
+  net: 'Net',
+  egp: 'EGP',
+  allBranches: 'All branches',
+  fillDates: 'Enter both the from and to dates to load the reports',
+  invalidRange: 'The from date must be on or before the to date',
 } as const;
 
 const ar: Record<keyof typeof en, string> = {
@@ -376,6 +391,21 @@ const ar: Record<keyof typeof en, string> = {
   paymentRecorded: 'تم تسجيل الدفعة',
   invoiceVoided: 'تم إبطال الفاتورة',
   refundRecorded: 'تم تسجيل الاسترداد',
+  /* التقارير (Phase 3, Task 13) */
+  reports: 'التقارير',
+  revenue: 'الإيراد اليومي',
+  byDoctor: 'حسب الطبيب',
+  unpaid: 'الفواتير غير المسددة',
+  labRevenue: 'إيراد التحاليل',
+  from: 'من',
+  to: 'إلى',
+  exportCsv: 'تنزيل CSV',
+  noData: 'لا توجد بيانات',
+  net: 'الصافي',
+  egp: 'ج.م',
+  allBranches: 'كل الفروع',
+  fillDates: 'أدخل تاريخي «من» و«إلى» لعرض التقارير',
+  invalidRange: 'يجب أن يسبق تاريخ «من» تاريخ «إلى» أو يساويه',
 };
 
 export type MessageKey = keyof typeof en;

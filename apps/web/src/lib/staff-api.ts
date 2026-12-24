@@ -4,7 +4,7 @@
  * (apiFetch attaches the bearer; there is no separate refresh client yet, see
  * the api.ts header note). All shapes mirror the API responses exactly.
  */
-import { apiFetch } from './api';
+import { API_URL, ApiError, apiFetch, getAccessToken } from './api';
 
 export type AppointmentStatus =
   | 'SCHEDULED'
@@ -610,4 +610,118 @@ export async function refundInvoice(
     body: JSON.stringify(body),
   });
   return res.data;
+}
+
+// ---------- Reports (Phase 3, Tasks 7/13) ---------------------------------
+// Shapes mirror apps/api/src/reports/reports.service.ts exactly. Money is a
+// 2-dp string; revenue rows are grouped by Cairo calendar day (date is the
+// 'YYYY-MM-DD' Cairo day key). SA/BA only — BA branch scope is enforced
+// server-side (?branch= outside scope -> 403 branch_forbidden).
+
+export interface ReportQuery {
+  /** Cairo calendar day 'YYYY-MM-DD' — both required as a pair by the API. */
+  from: string;
+  to: string;
+  /** SA only. Omitted: SA sees all branches, BA all of the caller's branches. */
+  branch?: string;
+}
+
+/** GET /reports/revenue row — net payments per Cairo day (refunds negative). */
+export interface RevenueRow {
+  date: string;
+  netEgp: string;
+}
+
+/** GET /reports/by-doctor row (visit-less invoices are excluded). */
+export interface ByDoctorRow {
+  doctorId: string;
+  doctorName: string;
+  netEgp: string;
+}
+
+/** GET /reports/unpaid row — OPEN/PARTIALLY_PAID invoices, createdAt desc. */
+export interface UnpaidRow {
+  invoiceId: string;
+  patientNameAr: string;
+  status: InvoiceStatus;
+  total: string;
+  paid: string;
+  balance: string;
+  createdAt: string;
+}
+
+/** GET /reports/lab row — one row per LAB line of a non-VOID invoice. */
+export interface LabRow {
+  invoiceId: string;
+  patientNameAr: string;
+  item: string;
+  amount: string;
+  invoiceStatus: InvoiceStatus;
+  issuedAt: string | null;
+}
+
+function reportParams(q: ReportQuery): string {
+  const params = new URLSearchParams({ from: q.from, to: q.to });
+  if (q.branch) params.set('branch', q.branch);
+  return params.toString();
+}
+
+export async function reportRevenue(q: ReportQuery): Promise<RevenueRow[]> {
+  const res = await apiFetch<{ data: RevenueRow[] }>(`/reports/revenue?${reportParams(q)}`);
+  return res.data;
+}
+
+export async function reportByDoctor(q: ReportQuery): Promise<ByDoctorRow[]> {
+  const res = await apiFetch<{ data: ByDoctorRow[] }>(`/reports/by-doctor?${reportParams(q)}`);
+  return res.data;
+}
+
+export async function reportUnpaid(q: ReportQuery): Promise<UnpaidRow[]> {
+  const res = await apiFetch<{ data: UnpaidRow[] }>(`/reports/unpaid?${reportParams(q)}`);
+  return res.data;
+}
+
+export async function reportLab(q: ReportQuery): Promise<LabRow[]> {
+  const res = await apiFetch<{ data: LabRow[] }>(`/reports/lab?${reportParams(q)}`);
+  return res.data;
+}
+
+/**
+ * GET <path>?...&format=csv — the CSV attachment variant of a report.
+ * The bearer header MUST travel in the header (the token can never be a query
+ * param), so this is a raw fetch that turns the response into a blob download
+ * — a plain <a href> cannot carry the header.
+ */
+export async function downloadReportCsv(
+  path: string,
+  q: ReportQuery,
+  fallbackName: string
+): Promise<void> {
+  const token = getAccessToken();
+  const res = await fetch(`${API_URL}${path}?${reportParams(q)}&format=csv`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    let code: string | undefined;
+    try {
+      code = (await res.json())?.error?.code;
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new ApiError(res.status, code);
+  }
+  const disposition = res.headers.get('Content-Disposition') ?? '';
+  const match = /filename="?([^";]+)"?/.exec(disposition);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = match?.[1] ?? fallbackName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
