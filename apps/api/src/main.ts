@@ -3,6 +3,8 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import type { Express, NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
+import { STORAGE } from './storage/storage';
+import type { ObjectStorage } from './storage/storage';
 import { envSchema } from './config/env';
 import { pinoHttp } from 'pino-http';
 import pino from 'pino';
@@ -59,6 +61,17 @@ async function bootstrap(): Promise<void> {
     origin: (origin: string | undefined, cb: (e: Error | null, o?: string | boolean) => void) =>
       cb(null, origin === webUrl),
   });
+
+  // Object storage (ADR-0008): ensure the bucket exists at boot. Failure must
+  // not crash boot — presign calls surface storage_unavailable when unavailable.
+  const storage: ObjectStorage = app.get(STORAGE);
+  if (storage.available) {
+    await storage
+      .init()
+      .catch((e: unknown) =>
+        Logger.error(`Object storage init failed: ${e instanceof Error ? e.message : String(e)}`, 'Bootstrap')
+      );
+  }
 
   const port = Number(process.env.PORT ?? 3001);
   await app.listen(port);
