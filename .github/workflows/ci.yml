@@ -180,8 +180,8 @@ jobs:
       - name: Create .env from example
         run: cp .env.example .env
 
-      - name: Boot the dev stack (postgres + api + web)
-        run: docker compose up -d --build
+      - name: Boot the dev stack (postgres + api + web + minio)
+        run: docker compose --profile storage up -d --build
 
       - name: Wait for the API
         run: |
@@ -203,6 +203,9 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: "E2E (core loops, workers: 1)"
+        env:
+          # The storage profile is up above: enable the chat upload round-trip.
+          E2E_STORAGE: '1'
         run: npm run e2e
 
       # ZAP baseline scan: API (OpenAPI-driven, staff+patient) + web

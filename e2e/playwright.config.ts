@@ -14,7 +14,9 @@ export default defineConfig({
   workers: 1,
   retries: 1,
   use: {
-    baseURL: 'http://localhost:3000',
+    // CI boots the compose stack on :3000 (the default — unchanged).
+    // `E2E_BASE_URL` overrides for manual runs against other hosts/ports.
+    baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:3000',
     trace: 'on-first-retry',
   },
 });
