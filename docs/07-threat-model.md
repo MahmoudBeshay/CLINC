@@ -43,6 +43,45 @@ go-live.
 
 - `.env` (git-ignored) locally; GitHub Actions secrets in CI/CD; no secrets in images; rotation runbook (DB, JWT, refresh, R2 keys, SMS key).
 
+## ASVS Level 1 Checklist
+
+Release gate: OWASP ASVS 4.0.3 **Level 1** self-assessment, re-run each phase (doc-07 rule).
+**Status: re-run 2026-12-24 (Phase 2.5 gate).** All L1 requirements in scope for the current build
+(code + CI; no VPS/deploy yet) are covered by the Phase 2.5 automated gates or Phase 0–2 tests.
+Open items are listed below and carried forward — never deleted.
+
+| ASVS 4.0.3 area                | Evidence (repo)                                                                                                                                                          | Status             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ |
+| V02 Architecture               | ADR-0001…0012; single-process monolith (ADR-0009); no new trust boundaries in Phase 2.5                                                                                  | Covered            |
+| V03 Authentication             | Argon2id, refresh rotation + reuse detection, TOTP admins, OTP rate limits; auth API tests (Phase 0–1)                                                                   | Covered            |
+| V04 Cryptographic services     | Argon2id high params; crypto-dep CVEs gated by SCA; TLS 1.2+ at edge (Caddy) — unverified until deploy                                                                    | Open until deploy  |
+| V05 Session management         | 15-min access / 7-d hashed refresh; reuse → family revoke (Phase 0)                                                                                                      | Covered            |
+| V06 Access control             | RBAC guards + programmatic role×endpoint sweep; branch scoping at the data layer; patient self-scope; cross-branch tests (Phase 0–2); committed-secret scan (Phase 2.5)  | Covered            |
+| V07 Validation & output encoding | zod/class-validator at boundaries; Next.js output encoding; SAST + DAST active testing (Phase 2.5)                                                                       | Covered            |
+| V08 Error handling & logging   | typed domain errors → mapped HTTP; pino + PHI redaction; PHI-in-logs test (Phase 0–2)                                                                                    | Covered            |
+| V09 Data protection            | no PHI in logs/URLs (test-enforced); Trivy secret scan on every PR (Phase 2.5); encrypted backups designed (doc 09) — not deployed                                      | Partially covered  |
+| V10 Business logic             | slot-claim race (AC3), lock-after-complete (AC4); billing state machine lands Phase 3                                                                                     | Covered            |
+| V13 Business functionality     | `npm ci` locked installs; SCA (npm audit + `.sca-baseline`) + Semgrep on every PR; Trivy image scan on main (Phase 2.5)                                                  | Covered            |
+| V14 Configuration              | compose + Caddyfile in-repo; lint `--max-warnings 0`; dev-only flags gated (`DEV_OTP`); prod/staging config unverified until deploy                                     | Partially covered  |
+| V17/V18 Logging, monitoring, resilience | E2E 3 core loops + k6 load smoke (p95 < 300 ms) on main (Phase 2.5); pino JSON, `/health`, `/metrics`, Sentry configured; alerts live at deploy              | Partially covered  |
+
+Phase 2.5 gates → coverage: SAST (Semgrep, every PR) → V05/V07 classes · DAST (ZAP, main, active
+testing) → V05 auth/session/input validation · SCA (npm audit, every PR) → V13 supply chain / V04
+crypto deps · Trivy fs secret scan (every PR) → V06 credential exposure · Trivy image scan (main) →
+V13 runtime images · E2E + k6 (main) → V14 / availability · lint → code-quality baseline · RBAC
+sweep + PHI-in-logs tests (Phase 2) → V06 / V09 (already present).
+
+**Open items (carried forward, never deleted):**
+
+1. Law 151/2020 posture (T16): retention period, residency, formal assessment — lawyer/accountant; go-live.
+2. TLS 1.2+ / HSTS at the edge: Caddy config in-repo, unverified until staging deploy (V04).
+3. Prod/staging config + monitoring/alerting live (V14/V17): needs the VPS; doc 09 design only.
+4. Backups + monthly restore drill (acceptance #8, V18): designed (doc 09), not implemented — no VPS/object storage yet.
+5. Supply-chain baseline hygiene: `.sca-baseline` (11) + `.trivyignore` (10) entries reference `#tbd` until
+   tracker issues are filed; baselines must shrink as fixes land (V13).
+6. `main` `verify` job first real run: merge-gated — runs at the merge of PR #3; result recorded in the merge note.
+7. SMS gateway + object storage: dev `none` provider / no local MinIO; T12/T13 mitigations partial until Phase 3.
+
 ## Out of scope (MVP)
 
 - Pen test, ASVS L2, formal compliance attestation, ISO 27001 — all **go-live / post-MVP** items.

@@ -69,9 +69,25 @@ patient 360 timeline (cross-branch history) · staff clinical UI (visit screen, 
 
 ## Phase 2.5 — Security & Quality Gates
 
-**Status: PLANNED (2026-12-23).** Plan approved: `docs/superpowers/plans/2026-12-23-phase25-security-gates.md`.
-Inserts between the completed Phase 2 and Phase 3 so that every merge — and every agent "done" claim —
-is backed by green automated gates before billing/chat build on top of them. No renumbering of Phase 3/4.
+**Status: COMPLETE (2026-12-24).** Gate verified from a clean slate: after `docker compose down -v &&`
+`docker compose up -d && npm run db:reset`, all 10 gates exited 0 in order on commit `61d8852` —
+`lint` (0 warnings, `--max-warnings 0`) · `audit` (SCA moderate+ vs `.sca-baseline`) · `scan:sast`
+(Semgrep, 0 findings) · `scan:trivy:fs` (lockfile vulns + committed secrets) · `typecheck` · `test`
+(22 files / 203 tests) · `build` (shared + api + web) · `e2e` (3/3 core loops) · `load` (k6: p95 = 16 ms,
+failed 0.00%, checks 100% over 44,556 requests) · `scan:dast` (3 findings, all baselined in
+`infra/zap/README.md`). PR #3 CI green on the same code (4/4 jobs: `ci`, `sca`, `sast`, `trivy-fs`; head
+`61d8852`). The `main` `verify` job (image scan → E2E → DAST → load) is **merge-gated**: its first real
+run happens at the merge of PR #3; the result is recorded in the merge note — not claimed green here.
+ASVS L1 checklist re-run (doc 07, 2026-12-24): in-scope items covered by the gates; 7 open items
+carried forward, none deleted. Shipped: `scripts/security-gates.mjs` gate runner (Docker images, local ≡
+CI), PR security jobs (`sca`/`sast`/`trivy-fs`), `main` `verify` job, OpenAPI spec endpoint
+(`GET /api/v1/openapi.json`, the ADR-0004 artifact that was missing), E2E Playwright 3 core loops, k6
+availability smoke, ZAP baseline (`infra/zap/README.md`), versioned baselines (`.sca-baseline`,
+`.trivyignore`, `.semgrep-allowlist` — every entry justification + tracker issue), and the agent
+done-gate (AGENTS.md §I.11/§M). This is the done-gate the plan enforced — now itself verified.
+Deferred (VPS-dependent, go-live): staging auto-deploy, prod/staging config, monitoring/alerting,
+backups + restore drill, TLS at the edge. Plan: `docs/superpowers/plans/2026-12-23-phase25-security-gates.md`
+(inserted between completed Phase 2 and Phase 3; no renumbering of Phase 3/4).
 
 Zero-tolerance policy: ESLint `--max-warnings 0` · npm audit SCA (moderate+) · SAST Semgrep (any finding
 fails) · Trivy MEDIUM+ fails (LOW/INFO reported) — on every **PR**; Docker image scan on **main**. A
