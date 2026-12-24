@@ -15,6 +15,7 @@ import {
   CreateInvoiceDto,
   InvoiceDetail,
   InvoiceListItem,
+  PatientInvoiceListItem,
   PaymentRow,
   UpdateInvoiceDto,
 } from './billing.dto';
@@ -148,6 +149,37 @@ export class BillingService {
       throw this.notFound('patient_not_found', 'Not found');
     }
     return this.toDetail(inv);
+  }
+
+  /**
+   * Patient self-scope list (Phase 3, Task 11): the caller's own invoices
+   * only, newest first, cap 100. Money reuses the list-row mapping (paid =
+   * Σ payments incl. refunds, balance floored at 0); the projection drops the
+   * patient-identity fields because the caller IS the patient. Own-data read:
+   * no audit row.
+   */
+  async patientInvoiceList(patientUserId: string): Promise<PatientInvoiceListItem[]> {
+    const rows = await this.prisma.invoice.findMany({
+      where: { patient: { userId: patientUserId } },
+      include: { patient: { select: { fullNameAr: true, mobile: true } }, payments: { select: { amount: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    return rows.map((r) => {
+      const item = this.toListItem(r);
+      return {
+        id: item.id,
+        status: item.status,
+        currency: item.currency,
+        subtotal: item.subtotal,
+        discount: item.discount,
+        total: item.total,
+        paid: item.paid,
+        balance: item.balance,
+        createdAt: item.createdAt,
+        issuedAt: item.issuedAt,
+      };
+    });
   }
 
   /**

@@ -160,6 +160,23 @@ export interface InvoiceListItem {
   patient: { fullNameAr: string; mobile: string };
 }
 
+/**
+ * Patient-portal invoice row (Phase 3, Task 11): same money convention as
+ * InvoiceListItem minus the patient-identity fields (the caller IS the patient).
+ */
+export interface PatientInvoiceListItem {
+  id: string;
+  status: string;
+  currency: string;
+  subtotal: string;
+  discount: string;
+  total: string;
+  paid: string;
+  balance: string;
+  createdAt: Date;
+  issuedAt: Date | null;
+}
+
 /** Full invoice read (staff detail + patient self-scope). */
 export interface InvoiceDetail extends InvoiceListItem {
   branchId: string;

@@ -1,6 +1,8 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { RbacModule } from '../rbac/rbac.module';
 import { NotificationService } from './notification.service';
+import { NotificationsController } from './notifications.controller';
 import { NoneSmsSender, SMS_SENDER, SmsSender } from './sms.sender';
 
 /**
@@ -10,6 +12,8 @@ import { NoneSmsSender, SMS_SENDER, SmsSender } from './sms.sender';
  */
 @Global()
 @Module({
+  imports: [RbacModule],
+  controllers: [NotificationsController],
   providers: [
     NoneSmsSender,
     {

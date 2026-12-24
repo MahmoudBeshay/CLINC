@@ -1,7 +1,17 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { SMS_SENDER, SmsSender } from './sms.sender';
+
+/** Portal notification row (Phase 3, Task 11) — no internal columns (status/attempts/lastError). */
+export interface PortalNotificationRow {
+  id: string;
+  type: string;
+  channel: string;
+  payload: Prisma.JsonValue;
+  createdAt: Date;
+  readAt: Date | null;
+}
 
 /**
  * Best-effort notification fan-out (docs/01-prd.md F10, T12):
@@ -65,6 +75,48 @@ export class NotificationService {
         },
       });
     }
+  }
+
+  /**
+   * GET /me/notifications (Phase 3, Task 11): the caller's OWN rows only,
+   * unread first (readAt null first), then newest first. Own-data read:
+   * no audit row.
+   */
+  async listForUser(userId: string, limit: number): Promise<PortalNotificationRow[]> {
+    const rows = await this.prisma.notification.findMany({
+      where: { userId },
+      orderBy: [{ readAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }],
+      take: limit,
+    });
+    return rows.map((r) => this.toPortalRow(r));
+  }
+
+  /**
+   * POST /me/notifications/{id}/read (Phase 3, Task 11): stamps readAt on the
+   * caller's OWN row; foreign or unknown id -> 404 not_found (never 403 —
+   * no existence leak).
+   */
+  async markRead(userId: string, notificationId: string): Promise<PortalNotificationRow> {
+    const row = await this.prisma.notification.findUnique({ where: { id: notificationId } });
+    if (!row || row.userId !== userId) {
+      throw new NotFoundException({ error: { code: 'not_found', message: 'Not found' } });
+    }
+    const updated = await this.prisma.notification.update({
+      where: { id: notificationId },
+      data: { readAt: new Date() },
+    });
+    return this.toPortalRow(updated);
+  }
+
+  private toPortalRow(r: {
+    id: string;
+    type: string;
+    channel: string;
+    payload: Prisma.JsonValue;
+    createdAt: Date;
+    readAt: Date | null;
+  }): PortalNotificationRow {
+    return { id: r.id, type: r.type, channel: r.channel, payload: r.payload, createdAt: r.createdAt, readAt: r.readAt };
   }
 
   private smsText(type: string, payload: Prisma.InputJsonValue): string {
