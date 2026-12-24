@@ -3,6 +3,38 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   // Shared types come from the workspace; keep it simple in Phase 0.
   output: 'standalone',
+  // DAST finding (rule 10037): Next.js leaks "X-Powered-By: Next.js".
+  poweredByHeader: false,
+  // Security response headers (DAST gate, infra/zap/README.md). CSP is
+  // pragmatic for the dev/MVP app (Next injects inline scripts/styles): the
+  // goal is a present, non-trivial policy, tightened when the app stabilizes.
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          {
+            key: 'Content-Security-Policy',
+            value: [
+              "default-src 'self'",
+              "script-src 'self' 'unsafe-inline'",
+              "style-src 'self' 'unsafe-inline'",
+              "img-src 'self' data:",
+              "font-src 'self' data:",
+              "connect-src 'self'",
+              "form-action 'self'",
+              "object-src 'none'",
+              "frame-ancestors 'none'",
+              "base-uri 'self'",
+            ].join('; '),
+          },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;
