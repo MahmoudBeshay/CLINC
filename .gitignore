@@ -19,6 +19,9 @@ coverage/
 # Playwright E2E artifacts (e2e/)
 e2e/test-results/
 e2e/playwright-report/
+# ZAP DAST rendered plans + reports (token-bearing scripts live here —
+# git-ignored per docs 09 "No PHI in scanner configs, baselines, or reports")
+e2e/reports/
 
 # Misc
 *.log

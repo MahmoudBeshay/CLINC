@@ -20,6 +20,7 @@
     "audit": "node scripts/security-gates.mjs audit",
     "scan:sast": "node scripts/security-gates.mjs sast",
     "scan:trivy:fs": "node scripts/security-gates.mjs trivy-fs",
+    "scan:dast": "node scripts/security-gates.mjs dast",
     "load": "node scripts/security-gates.mjs load",
     "test": "npm run build -w @cms/shared && npm run test --workspaces --if-present",
     "db:up": "docker-compose up -d postgres minio",

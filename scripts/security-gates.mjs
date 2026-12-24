@@ -12,10 +12,11 @@
 //   sast        Semgrep SAST over the src/ dirs (--config auto, any finding fails)
 //   trivy-fs    Trivy filesystem scan: lockfile vulns + committed secrets (MEDIUM+)
 //   trivy-image <image...>  (Task 9)
-//   dast        (Task 8)
+//   dast        ZAP DAST: API (OpenAPI-driven, staff + patient bearer) + web
+//               (anonymous spider); baseline-0 vs infra/zap/README.md
 //   load        k6 availability load smoke (e2e/load/smoke.js, docker grafana/k6)
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -28,6 +29,11 @@ const IMAGES = {
   // (pull denied, verified 2026-12-23); loadimpact/k6 is deprecated in favor
   // of grafana/k6. Docs 09 should be updated to match (design doc — needs review).
   k6: 'grafana/k6:latest',
+  // docs 09 lists "zaproxy/zaproxy", but that repository does not exist on
+  // Docker Hub (pull denied, verified 2026-12-23); the official ZAP image is
+  // published on ghcr.io. Docs 09 should be updated to match (design doc —
+  // needs review, like the k6 note above).
+  zap: 'ghcr.io/zaproxy/zaproxy:latest',
 };
 
 // Explicit src dirs to SAST (excludes generated code, tests, config).
@@ -40,8 +46,8 @@ const SEMGREP_EXCLUDES = 'node_modules,dist,.next,graphify-out,e2e/reports';
 // scripts/security-gates.test.mjs, which the secret scanner would flag.
 const TRIVY_SKIP_DIRS = 'node_modules,graphify-out,.superpowers';
 
-const STUBS = new Set(['trivy-image', 'dast']);
-const COMMANDS = new Set(['audit', 'sast', 'trivy-fs', 'load', ...STUBS]);
+const STUBS = new Set(['trivy-image']);
+const COMMANDS = new Set(['audit', 'sast', 'trivy-fs', 'load', 'dast', ...STUBS]);
 
 /**
  * Spawn `docker run --rm [-e VAR=... ...] [-v EXTRA ...] [--add-host host-gateway] -v <root>:/repo -w /repo <image> <args...>`,
@@ -294,6 +300,269 @@ async function load() {
   });
 }
 
+// --- DAST (Task 8) ----------------------------------------------------------
+
+// Synthetic dev-seed fixture identities (see infra/zap/README.md, "Users").
+// The dev OTP is fixed; request + verify are back-to-back and the code is
+// single-use, so they must not be split across time or processes.
+const DAST_STAFF = { phone: '+201001000004', password: 'Dev-Only-Password-123!' };
+const DAST_PATIENT = { phone: '+201002000001', otp: '123456' };
+const DAST_USER_ORDER = ['staff', 'patient'];
+// Git-ignored render/report dir (docs 09: "e2e/reports/ is git-ignored").
+const ZAP_OUT_DIR = path.join('e2e', 'reports', 'zap');
+
+/**
+ * Parse a scan target. The ZAP container's `localhost` is the container
+ * itself, so a host-local target is routed through host.docker.internal
+ * (host-gateway) — mirroring load(): rewrite ONLY when the host is exactly
+ * `localhost` (a substring replace would also hit e.g. notlocalhost.host).
+ */
+function parseScanTarget(value, label) {
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error(`${label} is not a valid URL: ${value}`);
+  }
+  if (parsed.protocol !== 'http:') {
+    throw new Error(`${label} must use http (the dev stack is not TLS): ${value}`);
+  }
+  if (parsed.hostname === 'localhost') {
+    parsed.hostname = 'host.docker.internal';
+  }
+  // new URL() adds a trailing '/' when the input had none; the plan templates
+  // concatenate paths after {{..._TARGET}}, so drop it (same handling as load()).
+  return { url: parsed.toString().replace(/\/$/, ''), hostPort: parsed.host };
+}
+
+async function postJson(base, urlPath, body) {
+  const res = await fetch(new URL(urlPath, base).toString(), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    // Status + path only: response bodies may echo request data (no
+    // secrets/PHI in logs).
+    throw new Error(`POST ${urlPath} -> HTTP ${res.status}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`POST ${urlPath} -> non-JSON response`);
+  }
+}
+
+async function mintStaffToken(apiBase) {
+  const json = await postJson(apiBase, '/api/v1/auth/staff/login', DAST_STAFF);
+  const token = json?.accessToken;
+  if (typeof token !== 'string' || token.length === 0) {
+    throw new Error('staff login response has no accessToken');
+  }
+  return token;
+}
+
+async function mintPatientToken(apiBase) {
+  await postJson(apiBase, '/api/v1/auth/patient/otp/request', { phone: DAST_PATIENT.phone });
+  const json = await postJson(apiBase, '/api/v1/auth/patient/otp/verify', {
+    phone: DAST_PATIENT.phone,
+    code: DAST_PATIENT.otp,
+  });
+  const token = json?.data?.access;
+  if (typeof token !== 'string' || token.length === 0) {
+    throw new Error('patient OTP verify response has no data.access');
+  }
+  return token;
+}
+
+/** Render an infra/zap template; every {{PLACEHOLDER}} must be provided. */
+function renderZapTemplate(templateFile, vars) {
+  const text = readFileSync(path.join(REPO_ROOT, 'infra', 'zap', templateFile), 'utf8');
+  return text.replace(/\{\{(\w+)\}\}/g, (match, key) => {
+    if (!(key in vars)) {
+      throw new Error(`unrendered placeholder {{${key}}} in infra/zap/${templateFile}`);
+    }
+    return String(vars[key]);
+  });
+}
+
+function runZapPlan(planFile) {
+  // The image has no ENTRYPOINT (verified): the first arg after the image is
+  // the executable. Plan + rendered scripts + reports all live in the
+  // mounted, git-ignored e2e/reports/zap dir (container path /zap/wrk).
+  return dockerRun(IMAGES.zap, ['/zap/zap.sh', '-cmd', '-autorun', `/zap/wrk/${planFile}`], {
+    volumes: [`${path.join(REPO_ROOT, ZAP_OUT_DIR)}:/zap/wrk`],
+    hostGateway: true,
+  });
+}
+
+/**
+ * Baseline rule IDs from the "## Baseline" section of infra/zap/README.md —
+ * one entry per line, `<ruleId> # <justification> #<issue>` (the repo-wide
+ * baseline format). A bare ID without a justification is NOT a valid entry,
+ * so it is ignored rather than silently whitelisting a rule.
+ */
+export function zapBaselineRuleIds() {
+  const readme = path.join(REPO_ROOT, 'infra', 'zap', 'README.md');
+  if (!existsSync(readme)) return [];
+  const ids = new Set();
+  let inBaseline = false;
+  for (const line of readFileSync(readme, 'utf8').split(/\r?\n/)) {
+    if (/^##\s+Baseline\b/.test(line)) {
+      inBaseline = true;
+      continue;
+    }
+    if (inBaseline && /^##\s/.test(line)) break;
+    if (inBaseline) {
+      const match = line.match(/^\s*(\d+)\s+#\s+\S.*#\S/);
+      if (match) ids.add(match[1]);
+    }
+  }
+  return [...ids];
+}
+
+/**
+ * Collect findings from ZAP traditional-JSON reports:
+ * { site: { "<idx>": { "@name", "@host", "@port", "@ssl", alerts: [...] } } }
+ * (verified field names: pluginid / riskdesc / alert, all lowercase).
+ */
+export function zapFindingsFromReports(reports) {
+  const findings = [];
+  for (const report of reports) {
+    for (const site of Object.values(report?.site ?? {})) {
+      for (const alert of site?.alerts ?? []) {
+        findings.push({
+          rule: String(alert.pluginid ?? ''),
+          risk: alert.riskdesc ?? `riskcode=${alert.riskcode}`,
+          name: alert.alert ?? alert.name ?? '(unnamed)',
+          site: site['@name'] ?? site['@host'] ?? '(unknown site)',
+          count: alert.count ?? 1,
+        });
+      }
+    }
+  }
+  return findings;
+}
+
+/**
+ * DAST gate (docs 09): ZAP baseline scan of the dev stack — the API driven
+ * by its OpenAPI spec under staff + patient bearer contexts, and the web app
+ * anonymously. Any alert outside the infra/zap/README.md baseline fails.
+ * Tokens are minted immediately before the scan (15-min access TTL vs the
+ * <=20 min budget); their values are never logged.
+ */
+async function dast() {
+  const apiBase = process.env.DAST_TARGET || 'http://localhost:3001';
+  let api;
+  let web;
+  try {
+    api = parseScanTarget(apiBase, 'DAST_TARGET');
+    if (process.env.DAST_WEB_TARGET) {
+      web = parseScanTarget(process.env.DAST_WEB_TARGET, 'DAST_WEB_TARGET');
+    } else {
+      const derived = new URL(api.url);
+      derived.port = '3000';
+      web = { url: derived.toString().replace(/\/$/, ''), hostPort: derived.host };
+    }
+  } catch (err) {
+    console.error(`security-gates: dast — ${err.message}`);
+    usage();
+    return 2;
+  }
+
+  const outDir = path.join(REPO_ROOT, ZAP_OUT_DIR);
+  mkdirSync(outDir, { recursive: true });
+
+  // Fresh tokens, minted on the host against the host-local API URL (the
+  // container-side URL is only used by the scan itself). Only lengths are
+  // logged — never the values.
+  const minters = { staff: mintStaffToken, patient: mintPatientToken };
+  const tokens = {};
+  for (const user of DAST_USER_ORDER) {
+    try {
+      tokens[user] = await minters[user](apiBase);
+      console.log(`security-gates: dast — minted ${user} token (${tokens[user].length} chars)`);
+    } catch (err) {
+      console.error(`security-gates: dast — could not mint ${user} token: ${err.message}`);
+      return 1;
+    }
+  }
+
+  // Render plans + the token-bearing HttpSender scripts (git-ignored).
+  const plans = [];
+  for (const user of DAST_USER_ORDER) {
+    writeFileSync(
+      path.join(outDir, `plan-api-${user}.yml`),
+      renderZapTemplate('plan-api.template.yml', { USER: user, API_TARGET: api.url })
+    );
+    mkdirSync(path.join(outDir, `scripts-${user}`, 'httpSender'), { recursive: true });
+    writeFileSync(
+      path.join(outDir, `scripts-${user}`, 'httpSender', `auth-${user}.js`),
+      renderZapTemplate('auth.template.js', {
+        USER: user,
+        API_TARGET: api.hostPort,
+        TOKEN: tokens[user],
+      })
+    );
+    plans.push(`plan-api-${user}.yml`);
+  }
+  writeFileSync(
+    path.join(outDir, 'plan-web.yml'),
+    renderZapTemplate('plan-web.template.yml', { WEB_TARGET: web.url })
+  );
+  plans.push('plan-web.yml');
+
+  for (const plan of plans) {
+    console.log(`security-gates: dast — running ZAP plan ${plan}`);
+    const code = await runZapPlan(plan);
+    if (code !== 0) {
+      console.error(`security-gates: dast — ZAP plan ${plan} failed (scanner exit non-zero)`);
+      return 1;
+    }
+  }
+
+  const reportFiles = ['zap-api-staff.json', 'zap-api-patient.json', 'zap-web.json'].map((name) =>
+    path.join(outDir, name)
+  );
+  const reports = [];
+  for (const file of reportFiles) {
+    if (!existsSync(file)) {
+      console.error(`security-gates: dast — missing report: ${path.relative(REPO_ROOT, file)}`);
+      return 1;
+    }
+    try {
+      reports.push(JSON.parse(readFileSync(file, 'utf8')));
+    } catch {
+      console.error(`security-gates: dast — unparseable report: ${path.relative(REPO_ROOT, file)}`);
+      return 1;
+    }
+  }
+
+  const findings = zapFindingsFromReports(reports);
+  const baselined = new Set(zapBaselineRuleIds());
+  const unbaselined = findings.filter((finding) => !baselined.has(finding.rule));
+  if (unbaselined.length === 0) {
+    console.log(
+      findings.length === 0
+        ? 'security-gates: dast — 0 findings'
+        : `security-gates: dast — ${findings.length} finding(s), all baselined in infra/zap/README.md`
+    );
+    return 0;
+  }
+  console.error(`security-gates: dast — ${unbaselined.length} non-baselined finding(s):`);
+  for (const finding of unbaselined) {
+    console.error(
+      `  rule ${finding.rule} [${finding.risk}] ${finding.name} — ${finding.site} (x${finding.count})`
+    );
+  }
+  console.error(
+    'Fix the issue or add a justified baseline entry to infra/zap/README.md ' +
+      '(format: <ruleId> # <justification> #<issue>).'
+  );
+  return 1;
+}
+
 function usage() {
   console.error(
     `Usage: node scripts/security-gates.mjs <audit|sast|trivy-fs|trivy-image|dast|load>`
@@ -302,7 +571,7 @@ function usage() {
   console.error('  sast         Semgrep SAST over src dirs');
   console.error('  trivy-fs     Trivy lockfile-vuln + secret scan of the working tree');
   console.error('  trivy-image  Trivy image scan (Task 9)');
-  console.error('  dast         ZAP baseline DAST (Task 8)');
+  console.error('  dast         ZAP DAST: API (OpenAPI-driven, staff+patient) + web (anonymous)');
   console.error('  load         k6 availability load smoke (e2e/load/smoke.js)');
 }
 
@@ -316,8 +585,18 @@ async function main() {
     console.error(`security-gates: ${cmd} not implemented yet`);
     process.exit(2);
   }
-  const runners = { audit, sast, 'trivy-fs': trivyFs, load };
+  const runners = { audit, sast, 'trivy-fs': trivyFs, load, dast };
   process.exit(await runners[cmd]());
 }
 
-main();
+// The pure report/baseline helpers are declared with `export` above for
+// targeted checks; the full dast run needs Docker + a live dev stack and is
+// exercised end-to-end (RED: real scan fails on findings; GREEN: clean
+// fixture target exits 0).
+
+// Run main only when executed directly (not when the module is imported).
+// argv[1] can be relative ("node scripts/security-gates.mjs" via npm scripts),
+// so resolve it before comparing.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}
