@@ -28,6 +28,7 @@ model Branch {
   visits           Visit[]
   labOrders        LabOrder[]
   invoices         Invoice[]
+  chatThreads      ChatThread[]
   @@map("branch")
 }
 
@@ -93,6 +94,7 @@ model Patient {
   visits         Visit[]
   clinicalNotes  ClinicalNote[]
   invoices       Invoice[]
+  chatThread     ChatThread?
 
   @@index([fullNameAr])
   @@map("patient")
@@ -293,6 +295,7 @@ model Notification {
   status    NotificationStatus  @default(pending)
   attempts  Int                 @default(0)
   lastError String?
+  readAt    DateTime?
   createdAt DateTime            @default(now())
   updatedAt DateTime            @updatedAt
 
@@ -547,6 +550,57 @@ model Payment {
 
   @@index([invoiceId])
   @@map("payment")
+}
+
+// ---------- Chat (Phase 3; patient portal <-> front desk; ADR-0007) ----------
+
+enum ChatSenderType {
+  PATIENT
+  STAFF
+}
+
+model ChatThread {
+  id        String    @id @default(uuid())
+  patientId String    @unique
+  branchId  String?
+  createdAt DateTime  @default(now())
+
+  patient  Patient       @relation(fields: [patientId], references: [id])
+  branch   Branch?       @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  messages ChatMessage[]
+
+  @@map("chat_thread")
+}
+
+model ChatMessage {
+  id         String         @id @default(uuid())
+  threadId   String
+  senderType ChatSenderType
+  senderId   String? // R7: nullable — sender may be absent/deactivated
+  autoReply  Boolean        @default(false)
+  body       String
+  createdAt  DateTime       @default(now())
+
+  thread ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  files  ChatFile[]
+
+  @@index([threadId, createdAt])
+  @@map("chat_message")
+}
+
+model ChatFile {
+  id         String   @id @default(uuid())
+  messageId  String
+  storageKey String
+  contentType String
+  bytes      Int
+  name       String?
+  uploadedBy String?
+  createdAt  DateTime @default(now())
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@map("chat_file")
 }
 
 // ---------- Audit (append-only; app DB role gets INSERT only) ----------

@@ -73,6 +73,11 @@ export const ErrorCode = {
   RefundExceedsPaid: 'refund_exceeds_paid',
   VoidRequiresReason: 'void_requires_reason',
   InvoiceBranchRequired: 'invoice_branch_required',
+  ThreadNotFound: 'thread_not_found',
+  ChatMessageEmpty: 'chat_message_empty',
+  UploadTypeNotAllowed: 'upload_type_not_allowed',
+  UploadTooLarge: 'upload_too_large',
+  StorageUnavailable: 'storage_unavailable',
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -121,3 +126,18 @@ export type InvoiceItemType = (typeof INVOICE_ITEM_TYPES)[number];
 
 export const PAYMENT_METHODS = ['CASH', 'CARD', 'FAWRY_CODE', 'OTHER'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+/* Phase 3 — chat (Phase 3, Task 2) */
+
+export const CHAT_SENDER_TYPES = ['PATIENT', 'STAFF'] as const;
+export type ChatSenderType = (typeof CHAT_SENDER_TYPES)[number];
+
+export const UPLOAD_CONTENT_TYPES = [
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+] as const;
+export type UploadContentType = (typeof UPLOAD_CONTENT_TYPES)[number];
+
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
