@@ -186,7 +186,12 @@ export class ChatService {
       validateUpload(f.contentType, f.bytes); // 415/413 domain errors (Task 3)
     }
 
+    const now = new Date();
     const message = await this.prisma.$transaction(async (tx) => {
+      // R7: per-thread advisory lock as the FIRST statement — serializes the
+      // count + insert so concurrent first-sends cannot both see count 0 and
+      // both insert an auto-reply (READ COMMITTED; released at commit).
+      await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${thread.id}))`);
       // R7: the auto-reply fires EXACTLY ONCE per thread — none may already
       // exist with senderType STAFF or autoReply true (checked before the
       // insert inside the transaction).
@@ -199,6 +204,10 @@ export class ChatService {
           senderType,
           senderId,
           body,
+          // Explicit createdAt: within one transaction the DB-side now() would
+          // give the pair the SAME timestamp, making within-page ordering
+          // nondeterministic. now / now+1ms keeps the pair strictly ordered.
+          createdAt: now,
           files: {
             create: files.map((f) => ({
               storageKey: f.fileKey,
@@ -218,6 +227,7 @@ export class ChatService {
             senderId: null,
             autoReply: true,
             body: CLINIC_AUTO_REPLY,
+            createdAt: new Date(now.getTime() + 1),
           },
         });
       }

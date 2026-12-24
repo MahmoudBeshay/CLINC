@@ -325,4 +325,35 @@ describe('chat REST API (Phase 3, Task 8)', () => {
     expect(patRead.status).toBe(200);
     expect(await prisma.auditLog.count({ where: { action: 'chat.thread_viewed' } })).toBe(before + 1);
   });
+
+  it('concurrency (R7): 5 parallel patient first-sends -> exactly ONE auto-reply', async () => {
+    // thread2 belongs to P2 and has received no messages yet (it was created
+    // lazily by the inbox test), so these 5 parallel sends are all FIRST-sends.
+    // Under READ COMMITTED without a per-thread lock, two transactions can
+    // both read count 0 and both insert an auto-reply. This is a race: it may
+    // not fail on the pre-fix code on every run (evidence protocol: repeat).
+    const sends = await Promise.all(
+      [0, 1, 2, 3, 4].map((i) =>
+        asPatient(P2.user, 'post', `/chat/threads/${thread2}/messages`, {
+          body: `race body ${i}`,
+        }),
+      ),
+    );
+    for (const s of sends) expect(s.status).toBe(201);
+
+    const rows = await prisma.chatMessage.findMany({ where: { threadId: thread2 } });
+    expect(rows).toHaveLength(6);
+    const autos = rows.filter((m) => m.autoReply);
+    expect(autos).toHaveLength(1);
+    expect(rows.filter((m) => m.senderType === 'PATIENT')).toHaveLength(5);
+    expect(new Set(rows.filter((m) => m.senderType === 'PATIENT').map((m) => m.body))).toEqual(
+      new Set(['race body 0', 'race body 1', 'race body 2', 'race body 3', 'race body 4']),
+    );
+
+    // The auto-reply must be strictly ordered after the patient message of
+    // the transaction that fired it (explicit createdAt, +1 ms).
+    const auto = autos[0];
+    const twin = rows.find((m) => !m.autoReply && auto.createdAt.getTime() - m.createdAt.getTime() === 1);
+    expect(twin).toBeDefined();
+  });
 });
