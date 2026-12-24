@@ -9,6 +9,12 @@ const nextConfig: NextConfig = {
   // pragmatic for the dev/MVP app (Next injects inline scripts/styles): the
   // goal is a present, non-trivial policy, tightened when the app stabilizes.
   async headers() {
+    // The web client fetches the API cross-origin in dev (apps/web/src/lib/api.ts:
+    // NEXT_PUBLIC_API_URL, default http://localhost:3001). CSP must allow that origin
+    // or every client-side fetch is blocked in the browser.
+    const apiOrigin = new URL(
+      process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1',
+    ).origin;
     return [
       {
         source: '/:path*',
@@ -24,7 +30,7 @@ const nextConfig: NextConfig = {
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data:",
               "font-src 'self' data:",
-              "connect-src 'self'",
+              `connect-src 'self' ${apiOrigin}`,
               "form-action 'self'",
               "object-src 'none'",
               "frame-ancestors 'none'",
