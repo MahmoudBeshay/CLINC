@@ -62,6 +62,15 @@ export function validateUpload(contentType: string, bytes: number): void {
       HttpStatus.PAYLOAD_TOO_LARGE,
     );
   }
+  // Defense in depth: ChatFileDto.bytes is already @IsNumber + @Min(1) at the
+  // boundary (REST and WS); this guards the pure function itself.
+  if (bytes < 0) {
+    throw domainError(
+      ErrorCode.ValidationFailed,
+      'Upload size must be a positive number of bytes',
+      HttpStatus.BAD_REQUEST,
+    );
+  }
 }
 
 /**

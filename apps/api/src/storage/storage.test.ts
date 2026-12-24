@@ -12,6 +12,9 @@ describe('storage (S3 presigned provider + none fallback)', () => {
   it('validateUpload: > MAX_UPLOAD_BYTES throws 413 upload_too_large', () => {
     expect(() => validateUpload('application/pdf', MAX_UPLOAD_BYTES + 1)).toThrow(/upload_too_large/);
   });
+  it('validateUpload: negative bytes throws 400 validation_failed (defense in depth; the DTO @Min(1) already blocks this)', () => {
+    expect(() => validateUpload('application/pdf', -1)).toThrow(/validation_failed/);
+  });
   it('storageKeyFor: returns chat/{userId}/{uuid}.{ext} matching isChatFileKey', () => {
     for (const ct of UPLOAD_CONTENT_TYPES as readonly string[]) {
       const key = storageKeyFor('u-1', ct);
