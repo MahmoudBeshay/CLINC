@@ -35,6 +35,9 @@ const ACCESS_PREFIX = 'access.';
 /** All connected staff clients join this room at connect (new-thread events). */
 const STAFF_ROOM = 'staff';
 
+/** Thread ids are UUIDs (Prisma @default(uuid())); the typing frame must match. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Chat WebSocket gateway (Phase 3, Task 10, ADR-0007): the same NestJS
  * process and port as the HTTP app — one in-process gateway, no extra infra.
@@ -60,7 +63,9 @@ const STAFF_ROOM = 'staff';
  *                   the thread's first message ever
  *     chat:typing { threadId } -> relay 'chat:typing' { threadId, from } to
  *                   the room EXCLUDING the sender — ephemeral, never
- *                   persisted, never audited
+ *                   persisted, never audited. A missing/invalid threadId
+ *                   (not a UUID) -> 'chat:error' { code: 'thread_not_found' }
+ *                   to the sender instead of being silently dropped
  * - Staff clients join the `staff` room at connect time (new-thread events
  *   only; clients refetch their thread list — visibility filtering stays
  *   server-side in the list API). Patient clients do not.
@@ -225,9 +230,14 @@ export class ChatGateway {
       return;
     }
     const threadId = typeof payload?.threadId === 'string' ? payload.threadId : null;
-    if (!threadId) return; // ephemeral hint: nothing to relay, no error to report
+    if (!threadId || !UUID_RE.test(threadId)) {
+      // Same rejection as every other endpoint: a thread id must be a UUID,
+      // so a missing/invalid frame reports thread_not_found to the sender.
+      this.sendEvent(client, 'chat:error', { code: 'thread_not_found' });
+      return;
+    }
     const room = this.rooms.get(this.roomKey(threadId));
-    if (!room) return;
+    if (!room) return; // valid id, empty room: nothing to relay, no error
     // Relay to the room EXCLUDING the sender. Ephemeral by contract: the
     // event never reaches the database and is never audited.
     const frame = JSON.stringify({ event: 'chat:typing', data: { threadId, from: principal.userId } });

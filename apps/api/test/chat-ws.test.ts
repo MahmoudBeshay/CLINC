@@ -271,6 +271,14 @@ describe('chat WebSocket gateway (Phase 3, Task 10)', () => {
     expect(await prisma.auditLog.count({ where: { action: 'chat.typing' } })).toBe(0);
   });
 
+  it('chat:typing with a missing/invalid threadId -> chat:error thread_not_found (not silently ignored)', async () => {
+    const rec = await connect(port, `access.${staffTokens[U.recA]}`);
+    open.push(rec);
+    rec.send('chat:typing', { threadId: 'nope' });
+    const err = await rec.next('chat:error');
+    expect(err.code).toBe('thread_not_found');
+  });
+
   it('REST patient send fans out over WS: joined staff gets the message, the auto-reply as its own chat:msg, and chat:thread on a brand-new thread', async () => {
     // P2's own thread — brand new (R11: branch = createdByBranchId = BR_B).
     const me = await Request(app.getHttpServer())
