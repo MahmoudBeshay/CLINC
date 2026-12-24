@@ -6,7 +6,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { InvoiceItemType, InvoiceStatus, Prisma, StaffRole } from '@prisma/client';
+import { InvoiceItemType, InvoiceStatus, PaymentMethod, Prisma, StaffRole, Visit } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { BranchScopeService, StaffPrincipal } from '../rbac/branch-scope.service';
@@ -15,6 +15,7 @@ import {
   CreateInvoiceDto,
   InvoiceDetail,
   InvoiceListItem,
+  PaymentRow,
   UpdateInvoiceDto,
 } from './billing.dto';
 
@@ -344,6 +345,318 @@ export class BillingService {
     return this.detailOrThrow(invoiceId);
   }
 
+  /**
+   * POST /invoices/{id}/payments (SA/BA/REC). One $transaction:
+   * visibility 404 chain (outside) -> fast VOID/PAID check -> idempotent
+   * replay (same key + same invoice + same amount -> existing row, replayed
+   * = true -> HTTP 200, no new row; same key with different invoice or amount
+   * -> 409 idempotency_conflict) -> `SELECT ... FOR UPDATE` row lock
+   * (serializes concurrent payments on this invoice) -> post-lock status
+   * re-check -> remaining-balance check -> insert payment -> R4 status
+   * recompute -> issuedAt stamped once (when null). Audited payment.recorded.
+   */
+  async recordPayment(
+    principal: StaffPrincipal,
+    invoiceId: string,
+    input: { amount: number; method: PaymentMethod; reference?: string },
+    idempotencyKey?: string,
+  ): Promise<{ row: PaymentRow; replayed: boolean }> {
+    const inv = await this.assertVisible(principal, invoiceId);
+    if (inv.status === InvoiceStatus.VOID) {
+      throw this.conflict('invoice_void', 'VOID invoices cannot take payments');
+    }
+    if (inv.status === InvoiceStatus.PAID) {
+      throw this.conflict('invoice_paid', 'Invoice is fully paid');
+    }
+    let amountC: number;
+    try {
+      amountC = toCents(input.amount);
+    } catch (e) {
+      throw this.validationFailed(e);
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const key = idempotencyKey || undefined;
+      if (key) {
+        const existing = await tx.payment.findUnique({ where: { idempotencyKey: key } });
+        if (existing) {
+          if (existing.invoiceId !== invoiceId || decimalC(existing.amount) !== amountC) {
+            throw this.conflict(
+              'idempotency_conflict',
+              'Idempotency key was already used with different data',
+            );
+          }
+          return { row: this.toPaymentRow(existing), replayed: true };
+        }
+      }
+      // Row lock: concurrent overpayment races serialize here (the losing
+      // waiter re-reads netPaid below and gets payment_exceeds_balance).
+      await tx.$queryRaw`SELECT id FROM "invoice" WHERE id = ${invoiceId} FOR UPDATE`;
+      const fresh = await tx.invoice.findUnique({
+        where: { id: invoiceId },
+        select: { status: true, total: true, issuedAt: true },
+      });
+      if (!fresh) throw this.notFound('invoice_not_found', 'Invoice not found');
+      if (fresh.status === InvoiceStatus.VOID) {
+        throw this.conflict('invoice_void', 'VOID invoices cannot take payments');
+      }
+      if (fresh.status === InvoiceStatus.PAID) {
+        throw this.conflict('invoice_paid', 'Invoice is fully paid');
+      }
+      const totalC = decimalC(fresh.total);
+      const netPaidC = (await tx.payment.findMany({ where: { invoiceId }, select: { amount: true } }))
+        .reduce((acc, p) => acc + decimalC(p.amount), 0);
+      const remainingC = totalC - netPaidC;
+      if (amountC <= 0) {
+        throw new UnprocessableEntityException({
+          error: { code: 'payment_amount_invalid', message: 'Payment amount must be > 0' },
+        });
+      }
+      if (amountC > remainingC) {
+        throw new UnprocessableEntityException({
+          error: { code: 'payment_exceeds_balance', message: 'Payment exceeds the remaining balance' },
+        });
+      }
+      const created = await tx.payment.create({
+        data: {
+          invoiceId,
+          amount: centsToDecimal(amountC),
+          method: input.method,
+          reference: input.reference ?? null,
+          recordedBy: principal.userId,
+          idempotencyKey: key ?? null,
+        },
+      });
+      const newNetC = netPaidC + amountC;
+      await tx.invoice.update({
+        where: { id: invoiceId },
+        data: { status: this.statusForNet(newNetC, totalC), issuedAt: fresh.issuedAt ?? new Date() },
+      });
+      return { row: this.toPaymentRow(created), replayed: false };
+    });
+
+    if (!result.replayed) {
+      await this.audit.append({
+        action: 'payment.recorded',
+        actorId: principal.userId,
+        actorRole: principal.role,
+        entityType: 'invoice',
+        entityId: invoiceId,
+        branchId: inv.branchId,
+        after: { invoiceId, amount: centsToDecimal(amountC), method: input.method },
+      });
+    }
+    return result;
+  }
+
+  /**
+   * POST /invoices/{id}/void (SA/BA only at the guard). One $transaction:
+   * fast PAID/VOID check -> reason check -> row lock -> post-lock status
+   * re-check -> auto-refund payment (amount = -netPaid, method OTHER,
+   * reference 'auto-refund-on-void') when netPaid > 0 (R2/R4: a VOID invoice
+   * never leaves the patient owing) -> status VOID + voidReason + voidBy +
+   * issuedAt when null. Audited invoice.voided.
+   */
+  async voidInvoice(principal: StaffPrincipal, invoiceId: string, reason: string): Promise<InvoiceDetail> {
+    const inv = await this.assertVisible(principal, invoiceId);
+    if (inv.status === InvoiceStatus.PAID) {
+      throw this.conflict('invoice_paid', 'PAID invoices cannot be voided');
+    }
+    if (inv.status === InvoiceStatus.VOID) {
+      throw this.conflict('invoice_void', 'Invoice is already void');
+    }
+    if (!reason || reason.trim().length === 0) {
+      throw new UnprocessableEntityException({
+        error: { code: 'void_requires_reason', message: 'A reason is required to void an invoice' },
+      });
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "invoice" WHERE id = ${invoiceId} FOR UPDATE`;
+      const fresh = await tx.invoice.findUnique({
+        where: { id: invoiceId },
+        select: { status: true, issuedAt: true },
+      });
+      if (!fresh) throw this.notFound('invoice_not_found', 'Invoice not found');
+      if (fresh.status === InvoiceStatus.PAID) {
+        throw this.conflict('invoice_paid', 'PAID invoices cannot be voided');
+      }
+      if (fresh.status === InvoiceStatus.VOID) {
+        throw this.conflict('invoice_void', 'Invoice is already void');
+      }
+      const netPaidC = (await tx.payment.findMany({ where: { invoiceId }, select: { amount: true } }))
+        .reduce((acc, p) => acc + decimalC(p.amount), 0);
+      if (netPaidC > 0) {
+        await tx.payment.create({
+          data: {
+            invoiceId,
+            amount: centsToDecimal(-netPaidC),
+            method: PaymentMethod.OTHER,
+            reference: 'auto-refund-on-void',
+            recordedBy: principal.userId,
+          },
+        });
+      }
+      await tx.invoice.update({
+        where: { id: invoiceId },
+        data: {
+          status: InvoiceStatus.VOID,
+          voidReason: reason,
+          voidBy: principal.userId,
+          issuedAt: fresh.issuedAt ?? new Date(),
+        },
+      });
+    });
+
+    await this.audit.append({
+      action: 'invoice.voided',
+      actorId: principal.userId,
+      actorRole: principal.role,
+      entityType: 'invoice',
+      entityId: invoiceId,
+      branchId: inv.branchId,
+      after: { id: invoiceId, reason },
+    });
+    return this.detailOrThrow(invoiceId);
+  }
+
+  /**
+   * POST /invoices/{id}/refund (SA/BA only at the guard). One $transaction:
+   * amount check (422 refund_amount_invalid) -> fast VOID check -> row lock ->
+   * post-lock status re-check -> netPaid - amount < 0 -> 422 refund_exceeds_paid
+   * -> insert negative payment (method OTHER — the DTO carries no method) ->
+   * R4 status recompute (net can fall back to OPEN). Audited invoice.refunded.
+   */
+  async refund(
+    principal: StaffPrincipal,
+    invoiceId: string,
+    input: { amount: number; reference?: string },
+  ): Promise<PaymentRow> {
+    const inv = await this.assertVisible(principal, invoiceId);
+    let amountC: number;
+    try {
+      amountC = toCents(input.amount);
+    } catch (e) {
+      throw this.validationFailed(e);
+    }
+    if (amountC <= 0) {
+      throw new UnprocessableEntityException({
+        error: { code: 'refund_amount_invalid', message: 'Refund amount must be > 0' },
+      });
+    }
+    if (inv.status === InvoiceStatus.VOID) {
+      throw this.conflict('invoice_void', 'VOID invoices cannot be refunded');
+    }
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "invoice" WHERE id = ${invoiceId} FOR UPDATE`;
+      const fresh = await tx.invoice.findUnique({
+        where: { id: invoiceId },
+        select: { status: true, total: true },
+      });
+      if (!fresh) throw this.notFound('invoice_not_found', 'Invoice not found');
+      if (fresh.status === InvoiceStatus.VOID) {
+        throw this.conflict('invoice_void', 'VOID invoices cannot be refunded');
+      }
+      const totalC = decimalC(fresh.total);
+      const netPaidC = (await tx.payment.findMany({ where: { invoiceId }, select: { amount: true } }))
+        .reduce((acc, p) => acc + decimalC(p.amount), 0);
+      if (netPaidC - amountC < 0) {
+        throw new UnprocessableEntityException({
+          error: { code: 'refund_exceeds_paid', message: 'Refund exceeds the amount paid' },
+        });
+      }
+      const row = await tx.payment.create({
+        data: {
+          invoiceId,
+          amount: centsToDecimal(-amountC),
+          method: PaymentMethod.OTHER,
+          reference: input.reference ?? null,
+          recordedBy: principal.userId,
+        },
+      });
+      await tx.invoice.update({
+        where: { id: invoiceId },
+        data: { status: this.statusForNet(netPaidC - amountC, totalC) },
+      });
+      return row;
+    });
+
+    await this.audit.append({
+      action: 'invoice.refunded',
+      actorId: principal.userId,
+      actorRole: principal.role,
+      entityType: 'invoice',
+      entityId: invoiceId,
+      branchId: inv.branchId,
+      after: { invoiceId, amount: centsToDecimal(-amountC) },
+    });
+    return this.toPaymentRow(created);
+  }
+
+  /**
+   * Auto-draft invoice (R5): called INSIDE the visit-complete transaction.
+   * Skips (null) when an invoice already references the visit, OR when the
+   * billing data needed for the draft is missing (doctorBranch fee, doctor
+   * user): completing a visit is a clinical flow and a billing-data gap must
+   * not fail it — a manual invoice can still be created for the visit, and
+   * the existing-invoice skip above prevents a duplicate.
+   * Otherwise creates an OPEN invoice (taxRate = branch snapshot) with one
+   * CONSULTATION item at doctorBranch.consultationFee and one LAB item per
+   * ordered lab order at the catalog price. Returns the new invoice id.
+   */
+  async createAutoDraftForVisit(tx: Prisma.TransactionClient, visit: Visit): Promise<string | null> {
+    const existing = await tx.invoice.findFirst({ where: { visitId: visit.id }, select: { id: true } });
+    if (existing) return null;
+
+    const doctor = await tx.doctor.findUnique({ where: { id: visit.doctorId }, select: { userId: true } });
+    const branch = await tx.branch.findUnique({ where: { id: visit.branchId }, select: { taxRate: true } });
+    const doctorBranch = await tx.doctorBranch.findUnique({
+      where: { doctorId_branchId: { doctorId: visit.doctorId, branchId: visit.branchId } },
+    });
+    if (!doctor || !branch || !doctorBranch) return null;
+    const user = await tx.user.findUnique({ where: { id: doctor.userId }, select: { fullName: true } });
+    const labOrders = await tx.labOrder.findMany({
+      where: { visitId: visit.id },
+      include: { labTest: { select: { nameAr: true, price: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const itemsC: ItemC[] = [
+      { qty: 1, unitPriceC: decimalC(doctorBranch.consultationFee), discountC: 0 },
+      ...labOrders.map((o) => ({ qty: 1, unitPriceC: decimalC(o.labTest.price), discountC: 0 })),
+    ];
+    const descriptions = [
+      `استشارة — ${user?.fullName ?? ''}`,
+      ...labOrders.map((o) => o.labTest.nameAr),
+    ];
+    const totals = computeTotals(itemsC, 0, taxRateToBps(branch.taxRate));
+
+    const created = await tx.invoice.create({
+      data: {
+        branchId: visit.branchId,
+        patientId: visit.patientId,
+        visitId: visit.id,
+        taxRate: branch.taxRate, // snapshot (R5)
+        status: InvoiceStatus.OPEN,
+        subtotal: centsToDecimal(totals.subtotalC),
+        discount: centsToDecimal(totals.discountC),
+        total: centsToDecimal(totals.totalC),
+      },
+    });
+    await tx.invoiceItem.createMany({
+      data: itemsC.map((i, idx) => ({
+        invoiceId: created.id,
+        description: descriptions[idx],
+        qty: i.qty,
+        unitPrice: centsToDecimal(i.unitPriceC),
+        discount: centsToDecimal(i.discountC),
+        itemType: idx === 0 ? InvoiceItemType.CONSULTATION : InvoiceItemType.LAB,
+      })),
+    });
+    return created.id;
+  }
+
   /** Fresh read after a write; the row was just created/updated so null is a logic bug. */
   private async detailOrThrow(invoiceId: string): Promise<InvoiceDetail> {
     const fresh = await this.loadInvoice(invoiceId);
@@ -389,6 +702,31 @@ export class BillingService {
 
   private money(d: Prisma.Decimal): string {
     return centsToDecimal(decimalC(d));
+  }
+
+  /** R4: netPaid <= 0 -> OPEN; 0 < netPaid < total -> PARTIALLY_PAID; else PAID. */
+  private statusForNet(netPaidC: number, totalC: number): InvoiceStatus {
+    if (netPaidC <= 0) return InvoiceStatus.OPEN;
+    if (netPaidC < totalC) return InvoiceStatus.PARTIALLY_PAID;
+    return InvoiceStatus.PAID;
+  }
+
+  private toPaymentRow(p: {
+    id: string;
+    amount: Prisma.Decimal;
+    method: string;
+    reference: string | null;
+    recordedBy: string;
+    createdAt: Date;
+  }): PaymentRow {
+    return {
+      id: p.id,
+      amount: this.money(p.amount),
+      method: p.method,
+      reference: p.reference,
+      recordedBy: p.recordedBy,
+      createdAt: p.createdAt,
+    };
   }
 
   private toListItem(inv: InvoiceListSource): InvoiceListItem {
@@ -438,6 +776,10 @@ export class BillingService {
 
   private notFound(code: string, message: string) {
     return new NotFoundException({ error: { code, message } });
+  }
+
+  private conflict(code: string, message: string) {
+    return new ConflictException({ error: { code, message } });
   }
 
   /** Task-4 math errors carry the stable substrings (no_items, invalid_qty, ...) in their message. */

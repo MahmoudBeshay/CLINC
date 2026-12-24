@@ -14,7 +14,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { InvoiceItemType } from '@prisma/client';
+import { InvoiceItemType, PaymentMethod } from '@prisma/client';
 
 /**
  * Invoice money DTOs (Phase 3, Task 5). Standard class-validator checks here;
@@ -88,6 +88,59 @@ export class UpdateInvoiceDto {
   @IsNumber({ allowNaN: false })
   @Min(0)
   discount?: number;
+}
+
+/**
+ * Payment record body (Phase 3, Task 6). Sign/size checks (amount > 0,
+ * 2-dp) live in the service: the pinned codes payment_amount_invalid /
+ * validation_failed come back as 422/400, not the pipe's generic 400.
+ */
+export class RecordPaymentDto {
+  @IsNumber({ allowNaN: false })
+  amount!: number;
+
+  @IsIn([PaymentMethod.CASH, PaymentMethod.CARD, PaymentMethod.FAWRY_CODE, PaymentMethod.OTHER])
+  method!: PaymentMethod;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  reference?: string;
+}
+
+/**
+ * Void body: `reason` is DTO-optional so the service can return the pinned
+ * 422 void_requires_reason for a missing/empty reason instead of the
+ * validation pipe's 400. Max length is enforced here (500).
+ */
+export class VoidInvoiceDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
+/** Refund body: amount > 0 with 2dp enforced in the service (422 refund_amount_invalid). */
+export class RefundDto {
+  @IsNumber({ allowNaN: false })
+  amount!: number;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  reference?: string;
+}
+
+/** Payment row as returned by recordPayment/refund — money as 2-dp strings. */
+export interface PaymentRow {
+  id: string;
+  amount: string;
+  method: string;
+  reference: string | null;
+  recordedBy: string;
+  createdAt: Date;
 }
 
 /** Invoice list row — all money as 2-dp strings (docs/06 money convention). */
