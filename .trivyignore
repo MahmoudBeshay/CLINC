@@ -6,4 +6,23 @@
 # An unjustified entry is a review rejection. Never blanket-ignore a whole
 # directory or scanner; LOW/INFO findings are out of scope (--severity MEDIUM).
 #
-# The file is currently EMPTY — zero baselined findings.
+# Entries (10 CVEs, added 2026-12-24 — Task 9 fix round 2, controller ruling):
+# image-scan findings in cms-api:ci (19) and cms-web:ci (12). OS entries were
+# ruled "fix by base bump" first; NO published node:24-alpine tag carries the
+# fixed busybox as of 2026-12-24 (latest point tag node:24.24.0-alpine3.25,
+# pushed 2026-12-16, still ships busybox 1.38.0-r9 — verified via apk info), so
+# they are baselined per the ruling's fallback. Revisit at the next base bump.
+#
+# --- OS (alpine 3.25.1 base image, busybox 1.38.0-r9) ---
+CVE-2026-38753 # busybox/busybox-binsh/ssl_client 1.38.0-r9 DoS (fixed in busybox 1.38.0-r10) # no fixed base tag published as of 2026-12-24; revisit at next base bump #tbd
+CVE-2026-38755 # busybox/busybox-binsh/ssl_client 1.38.0-r9 DoS (fixed in busybox 1.38.0-r13) # no fixed base tag published as of 2026-12-24; revisit at next base bump #tbd
+#
+# --- Node dev/build tooling in the runtime dependency tree (both images) ---
+CVE-2026-84373 # vitest 3.2.7 + @vitest/mocker 3.2.7 (test runner / test module mocker): dev/build tooling in runtime tree solely per the documented prisma-CLI-at-boot Dockerfile ruling; no runtime attack surface; proper fix = trim dev tree (separate approved change) #tbd
+CVE-2026-112949 # @vitest/mocker 3.2.7 (vitest test module mocker): dev/build tooling in runtime tree solely per the documented prisma-CLI-at-boot Dockerfile ruling; no runtime attack surface; proper fix = trim dev tree (separate approved change) #tbd
+CVE-2026-118764 # minimatch 10.2.5/10.2.6 (glob matcher, vitest dep): dev/build tooling in runtime tree solely per the documented prisma-CLI-at-boot Dockerfile ruling; no runtime attack surface; proper fix = trim dev tree (separate approved change) #tbd
+CVE-2026-140006 # minimatch 10.2.5/10.2.6 (glob matcher, vitest dep): dev/build tooling in runtime tree solely per the documented prisma-CLI-at-boot Dockerfile ruling; no runtime attack surface; proper fix = trim dev tree (separate approved change) #tbd
+CVE-2026-118773 # glob 13.0.6 (filesystem globbing, vitest dep): dev/build tooling in runtime tree solely per the documented prisma-CLI-at-boot Dockerfile ruling; no runtime attack surface; proper fix = trim dev tree (separate approved change) #tbd
+CVE-2026-137196 # glob 13.0.6 (filesystem globbing, vitest dep): dev/build tooling in runtime tree solely per the documented prisma-CLI-at-boot Dockerfile ruling; no runtime attack surface; proper fix = trim dev tree (separate approved change) #tbd
+CVE-2026-140237 # tar 7.5.22 (archive utilities in the dev tree): dev/build tooling in runtime tree solely per the documented prisma-CLI-at-boot Dockerfile ruling; no runtime attack surface; proper fix = trim dev tree (separate approved change) #tbd
+CVE-2026-144684 # postcss-selector-parser 7.1.6 (CSS selector parser, CSS build tooling): dev/build tooling in runtime tree solely per the documented prisma-CLI-at-boot Dockerfile ruling; no runtime attack surface; proper fix = trim dev tree (separate approved change) #tbd
