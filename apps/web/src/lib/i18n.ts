@@ -222,6 +222,19 @@ const en = {
   reloadPage: 'Reload page',
   selectThread: 'Select a conversation to start',
   threadNotFound: 'This conversation could not be found',
+  /* Patient portal results/invoices/notifications (Phase 3, Task 15) */
+  labResults: 'Lab results',
+  notifications: 'Notifications',
+  markRead: 'Mark as read',
+  unread: 'Unread',
+  noNotifications: 'No notifications',
+  notifBookingConfirm: 'Appointment confirmed',
+  notifAppointmentReminder: 'Appointment reminder',
+  notifAppointmentCancelled: 'Appointment cancelled',
+  notifCheckedIn: 'Checked in',
+  notifChatMessage: 'New chat message',
+  notifLabResult: 'Lab result ready',
+  notifDefault: 'Notification',
 } as const;
 
 const ar: Record<keyof typeof en, string> = {
@@ -442,6 +455,19 @@ const ar: Record<keyof typeof en, string> = {
   reloadPage: 'إعادة تحميل الصفحة',
   selectThread: 'اختر محادثة للبدء',
   threadNotFound: 'لم يتم العثور على هذه المحادثة',
+  /* نتائج التحاليل والفواتير والإشعارات (Phase 3, Task 15) */
+  labResults: 'نتائج التحاليل',
+  notifications: 'الإشعارات',
+  markRead: 'تعليم كمقروء',
+  unread: 'غير مقروء',
+  noNotifications: 'لا توجد إشعارات',
+  notifBookingConfirm: 'تم تأكيد الموعد',
+  notifAppointmentReminder: 'تذكير بموعدك',
+  notifAppointmentCancelled: 'تم إلغاء الموعد',
+  notifCheckedIn: 'تم تسجيل حضورك',
+  notifChatMessage: 'رسالة دردشة جديدة',
+  notifLabResult: 'نتيجة التحليل جاهزة',
+  notifDefault: 'إشعار',
 };
 
 export type MessageKey = keyof typeof en;
