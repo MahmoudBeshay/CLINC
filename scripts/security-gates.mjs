@@ -51,7 +51,7 @@ const SEMGREP_EXCLUDES = 'node_modules,dist,.next,graphify-out,e2e/reports';
 // the fs secret scan walks the filesystem, not git, so without this skip a
 // local `npm run scan:trivy:fs` fails on artifacts of a local DAST run
 // (verified 2026-12-24: jwt-token MEDIUM on e2e/reports/zap/scripts-*/
-// httpSender/auth-*.js). On CI the dir is absent (fresh checkout), so the
+// httpsender/auth-*.js). On CI the dir is absent (fresh checkout), so the
 // committed-secret gate is unaffected; the secret gate's target is what is
 // committed, and this dir is never committed.
 const TRIVY_SKIP_DIRS = 'node_modules,graphify-out,.superpowers,e2e/reports';
@@ -68,9 +68,25 @@ const COMMANDS = new Set(['audit', 'sast', 'trivy-fs', 'trivy-image', 'load', 'd
  * before any docker call and stays 2. No shell is involved — no path
  * interpolation risk.
  */
-function dockerExec(args) {
+function dockerRun(image, args, { env = [], volumes = [], hostGateway = false } = {}) {
   return new Promise((resolve) => {
-    const child = spawn('docker', args, { stdio: 'inherit' });
+    const child = spawn(
+      'docker',
+      [
+        'run',
+        '--rm',
+        ...env.flatMap((value) => ['-e', value]),
+        ...volumes.flatMap((value) => ['-v', value]),
+        ...(hostGateway ? ['--add-host', 'host.docker.internal:host-gateway'] : []),
+        '-v',
+        `${REPO_ROOT}:/repo`,
+        '-w',
+        '/repo',
+        image,
+        ...args,
+      ],
+      { stdio: 'inherit' }
+    );
     child.on('error', (err) => {
       console.error(`security-gates: failed to start docker: ${err.message}`);
       resolve(1);
@@ -79,22 +95,6 @@ function dockerExec(args) {
     // clean exit, so it maps to 1 as well.
     child.on('close', (code) => resolve(code === 0 ? 0 : 1));
   });
-}
-
-function dockerRun(image, args, { env = [], volumes = [], hostGateway = false } = {}) {
-  return dockerExec([
-    'run',
-    '--rm',
-    ...env.flatMap((value) => ['-e', value]),
-    ...volumes.flatMap((value) => ['-v', value]),
-    ...(hostGateway ? ['--add-host', 'host.docker.internal:host-gateway'] : []),
-    '-v',
-    `${REPO_ROOT}:/repo`,
-    '-w',
-    '/repo',
-    image,
-    ...args,
-  ]);
 }
 
 /**
@@ -462,57 +462,14 @@ function renderZapTemplate(templateFile, vars) {
   });
 }
 
-async function runZapPlan(planFile) {
+function runZapPlan(planFile) {
   // The image has no ENTRYPOINT (verified): the first arg after the image is
-  // the executable. The plan (in) and the report (out) travel through the
+  // the executable. Plan + rendered scripts + reports all live in the
   // mounted, git-ignored e2e/reports/zap dir (container path /zap/wrk).
-  //
-  // The token-bearing scripts-*/httpSender/ tree is copied into the container
-  // after `docker create` — it is NOT read from the mount: on the CI runner
-  // (2026-12-24, deterministic across re-runs) the mounted plan file was
-  // visible while the script subdirectories were not (ZAP: "Loaded 0
-  // script(s)"); the same mount works on dev machines, so the scripts avoid
-  // the host mount entirely to keep the gate platform-independent.
-  const wrk = path.join(REPO_ROOT, ZAP_OUT_DIR);
-  const name = `cms-zap-${process.pid}-${planFile.replace(/[^a-z0-9-]/gi, '-')}`;
-  const user = /^plan-api-(staff|patient)\.yml$/.exec(planFile)?.[1];
-  if (
-    (
-      await dockerExec([
-        'create',
-        '--name',
-        name,
-        '-v',
-        `${wrk}:/zap/wrk`,
-        '--add-host',
-        'host.docker.internal:host-gateway',
-        IMAGES.zap,
-        '/zap/zap.sh',
-        '-cmd',
-        '-autorun',
-        `/zap/wrk/${planFile}`,
-      ])
-    ) !== 0
-  ) {
-    await dockerExec(['rm', '-f', name]);
-    return 1;
-  }
-  let code = 0;
-  try {
-    if (user) {
-      code = await dockerExec([
-        'cp',
-        path.join(wrk, `scripts-${user}`),
-        `${name}:/zap/wrk/scripts-${user}`,
-      ]);
-    }
-    if (code === 0) {
-      code = await dockerExec(['start', '-a', name]);
-    }
-    return code;
-  } finally {
-    await dockerExec(['rm', '-f', name]);
-  }
+  return dockerRun(IMAGES.zap, ['/zap/zap.sh', '-cmd', '-autorun', `/zap/wrk/${planFile}`], {
+    volumes: [`${path.join(REPO_ROOT, ZAP_OUT_DIR)}:/zap/wrk`],
+    hostGateway: true,
+  });
 }
 
 /**
@@ -614,9 +571,13 @@ async function dast() {
       path.join(outDir, `plan-api-${user}.yml`),
       renderZapTemplate('plan-api.template.yml', { USER: user, API_TARGET: api.url })
     );
-    mkdirSync(path.join(outDir, `scripts-${user}`, 'httpSender'), { recursive: true });
+    // The subfolder name is matched by ZAP's loaddir EXACTLY (case-sensitive)
+    // against the ScriptType name — "httpsender" is lowercase. On case-
+    // insensitive filesystems (Windows) a wrong case silently "works"; on
+    // Linux (CI) it fails with "Loaded 0 script(s)" (incident 2026-12-24).
+    mkdirSync(path.join(outDir, `scripts-${user}`, 'httpsender'), { recursive: true });
     writeFileSync(
-      path.join(outDir, `scripts-${user}`, 'httpSender', `auth-${user}.js`),
+      path.join(outDir, `scripts-${user}`, 'httpsender', `auth-${user}.js`),
       renderZapTemplate('auth.template.js', {
         USER: user,
         API_TARGET: api.hostPort,
@@ -630,28 +591,6 @@ async function dast() {
     renderZapTemplate('plan-web.template.yml', { WEB_TARGET: web.url })
   );
   plans.push('plan-web.yml');
-
-  // Preflight: verify the bind mount exposes the rendered plans before
-  // spending scan minutes on them (the scripts travel via docker cp, see
-  // runZapPlan). On the CI runner (2026-12-24) part of the mounted tree was
-  // invisible inside the container; this turns any repeat of that into an
-  // immediate, self-explanatory gate error instead of an opaque ZAP failure.
-  const renderedPlans = ['plan-api-staff.yml', 'plan-api-patient.yml', 'plan-web.yml'];
-  const preflightCmd =
-    renderedPlans.map((file) => `test -s /zap/wrk/${file}`).join(' && ') +
-    ' && echo "security-gates: dast preflight — rendered plans visible in container"';
-  const preflightCode = await dockerRun(IMAGES.zap, ['/bin/sh', '-c', preflightCmd], {
-    volumes: [`${path.join(REPO_ROOT, ZAP_OUT_DIR)}:/zap/wrk`],
-    hostGateway: true,
-  });
-  if (preflightCode !== 0) {
-    console.error(
-      'security-gates: dast — preflight failed: the /zap/wrk bind mount does not expose ' +
-        'the rendered plan files (Docker mount problem — re-run; if it persists, ' +
-        'inspect the mount configuration and the runner Docker setup)'
-    );
-    return 1;
-  }
 
   for (const plan of plans) {
     console.log(`security-gates: dast — running ZAP plan ${plan}`);
