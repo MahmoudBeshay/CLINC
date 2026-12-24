@@ -19,6 +19,9 @@ export default function StaffLayout({ children }: { children: React.ReactNode })
   }, []);
 
   const showCatalog = role === 'SUPER_ADMIN' || role === 'BRANCH_ADMIN';
+  // Billing is visible to REC/BA/SA (DOC can read own-visit invoices via the
+  // API but has no billing nav entry — same UX-only gating as above).
+  const showBilling = role === 'RECEPTIONIST' || role === 'BRANCH_ADMIN' || role === 'SUPER_ADMIN';
 
   return (
     <div style={{ minHeight: '100vh', padding: 24 }}>
@@ -35,6 +38,7 @@ export default function StaffLayout({ children }: { children: React.ReactNode })
       </header>
       <nav style={{ display: 'flex', gap: 12, marginBottom: 24, alignItems: 'center' }}>
         <Link href="/staff">{t('dashboard')}</Link>
+        {showBilling && <Link href="/staff/billing">{t('billing')}</Link>}
         <Link href="/staff/labs">{t('labQueue')}</Link>
         {showCatalog && <Link href="/staff/labs/catalog">{t('catalog')}</Link>}
       </nav>

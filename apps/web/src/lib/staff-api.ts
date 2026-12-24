@@ -453,3 +453,161 @@ export async function updateLabTest(id: string, input: UpdateLabTestInput): Prom
   });
   return res.data;
 }
+
+// ---------- Billing (Phase 3, Tasks 5/6/12) --------------------------------
+// Shapes mirror apps/api/src/billing/billing.dto.ts exactly. Money is a
+// 2-dp STRING on the wire; request bodies send numbers — the API validates
+// and recomputes ALL totals server-side, the client never sends totals.
+
+export type InvoiceStatus = 'OPEN' | 'PARTIALLY_PAID' | 'PAID' | 'VOID';
+export type InvoiceItemType = 'CONSULTATION' | 'LAB' | 'OTHER';
+export type PaymentMethodValue = 'CASH' | 'CARD' | 'FAWRY_CODE' | 'OTHER';
+
+/** GET /invoices row — all money as 2-dp strings. */
+export interface InvoiceListItem {
+  id: string;
+  status: InvoiceStatus;
+  currency: string;
+  subtotal: string;
+  discount: string;
+  total: string;
+  /** Σ payments including negative refunds. */
+  paid: string;
+  /** total − paid, floored at 0. */
+  balance: string;
+  createdAt: string;
+  issuedAt: string | null;
+  patient: { fullNameAr: string; mobile: string };
+}
+
+/** Payment row as returned by recordPayment/refund (refunds are negative). */
+export interface PaymentRow {
+  id: string;
+  amount: string;
+  method: string;
+  reference: string | null;
+  recordedBy: string;
+  createdAt: string;
+}
+
+/** GET /invoices/{id} / create / update / void response. */
+export interface InvoiceDetail extends InvoiceListItem {
+  branchId: string;
+  visitId: string | null;
+  /** Stored branch tax-rate snapshot, e.g. "14.00" = 14%. */
+  taxRate: string;
+  voidReason: string | null;
+  voidBy: string | null;
+  items: {
+    id: string;
+    description: string;
+    qty: number;
+    unitPrice: string;
+    discount: string;
+    itemType: InvoiceItemType;
+  }[];
+  payments: PaymentRow[];
+}
+
+/** Line item as SENT in create/update bodies (numbers on the wire). */
+export interface InvoiceItemInput {
+  description: string;
+  qty: number;
+  unitPrice: number;
+  discount?: number;
+  itemType: InvoiceItemType;
+}
+
+export interface CreateInvoiceInput {
+  patientId: string;
+  visitId?: string;
+  items: InvoiceItemInput[];
+  discount?: number;
+}
+
+/**
+ * GET /invoices?status=&per_page= — status filtered server-side (invalid
+ * value → 400 validation_failed); the list API has no patient search param,
+ * so UI patient search filters the fetched page client-side. Capped at 100
+ * rows (a receipt-sized clinic page, not a pager).
+ */
+export async function listInvoices(
+  status?: InvoiceStatus
+): Promise<{ items: InvoiceListItem[]; total: number }> {
+  const params = new URLSearchParams({ per_page: '100' });
+  if (status) params.set('status', status);
+  const res = await apiFetch<{
+    data: InvoiceListItem[];
+    meta: { page: number; total: number };
+  }>(`/invoices?${params.toString()}`);
+  return { items: res.data, total: res.meta.total };
+}
+
+export async function getInvoice(invoiceId: string): Promise<InvoiceDetail> {
+  const res = await apiFetch<{ data: InvoiceDetail }>(`/invoices/${invoiceId}`);
+  return res.data;
+}
+
+/** POST /invoices (SA/BA/REC; DOC 403) — returns the fresh detail. */
+export async function createInvoice(input: CreateInvoiceInput): Promise<InvoiceDetail> {
+  const res = await apiFetch<{ data: InvoiceDetail }>('/invoices', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+/**
+ * PATCH /invoices/{id} (OPEN only → 409 invoice_not_open). `discount` sets
+ * the INVOICE-LEVEL discount; the stored discount is combined item+invoice.
+ * At least one field is required (400 validation_failed otherwise).
+ */
+export async function updateInvoice(
+  invoiceId: string,
+  input: { items?: InvoiceItemInput[]; discount?: number }
+): Promise<InvoiceDetail> {
+  const res = await apiFetch<{ data: InvoiceDetail }>(`/invoices/${invoiceId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+/**
+ * POST /invoices/{id}/payments — 201, or 200 on an idempotent replay (same
+ * key + invoice + amount). Pass a fresh Idempotency-Key per attempt so a
+ * retried submission cannot double-record.
+ */
+export async function recordPayment(
+  invoiceId: string,
+  body: { amount: number; method: PaymentMethodValue; reference?: string },
+  idempotencyKey?: string
+): Promise<PaymentRow> {
+  const res = await apiFetch<{ data: PaymentRow }>(`/invoices/${invoiceId}/payments`, {
+    method: 'POST',
+    headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {},
+    body: JSON.stringify(body),
+  });
+  return res.data;
+}
+
+/** POST /invoices/{id}/void (SA/BA only; 422 void_requires_reason). */
+export async function voidInvoice(invoiceId: string, reason: string): Promise<InvoiceDetail> {
+  const res = await apiFetch<{ data: InvoiceDetail }>(`/invoices/${invoiceId}/void`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+  return res.data;
+}
+
+/** POST /invoices/{id}/refund (SA/BA only) — returns the negative row. */
+export async function refundInvoice(
+  invoiceId: string,
+  body: { amount: number; reference?: string }
+): Promise<PaymentRow> {
+  const res = await apiFetch<{ data: PaymentRow }>(`/invoices/${invoiceId}/refund`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  return res.data;
+}
