@@ -134,7 +134,9 @@ export function startManualProxy(opts: ManualProxyOptions): ManualProxy {
 
     server.on('error', (err) => {
       readyReject(err instanceof Error ? err : new Error(String(err)));
-      // A dead proxy with a running test suite is worse than a loud stop.
+      // A dead proxy with a running test suite is worse than a loud stop
+      // (the real-time e2e would fail inscrutably without the bridge).
+      // eslint-disable-next-line no-console
       console.error(`manual e2e proxy: ${String(err)} — free port ${MANUAL_PROXY_PORT} and re-run`);
       process.exit(1);
     });
