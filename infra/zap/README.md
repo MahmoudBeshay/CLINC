@@ -56,6 +56,17 @@ Note: the AF `script` job's `action: add` cannot carry a script type ("Script do
 define a type" — verified 2.17.1); the scripts-directory convention (subfolder = type) via
 `action: loaddir` is the supported path.
 
+### Gate proofs (fixture server)
+
+`infra/zap/fixture-server.mjs` is a tiny committed Node HTTP fixture (default port 3999)
+used to prove the gate's verdicts without touching the dev stack: it serves the auth
+token-mint endpoints, a minimal OpenAPI spec, and a fixed set of responses carrying the
+same security headers as the fixed dev stack. `node infra/zap/fixture-server.mjs` (green:
+all headers) → `DAST_TARGET=http://localhost:3999 DAST_WEB_TARGET=http://localhost:3999
+npm run scan:dast` exits 0 (findings match the Baseline); add `--red` to omit
+`X-Content-Type-Options` → rule 10021 is not baselined → exit 1. Rendered plans/reports
+still land in the git-ignored `e2e/reports/zap/`.
+
 ## Noise policy (baseline-0)
 
 - **Any alert outside the Baseline section fails the gate (exit 1).** A new finding always
@@ -80,16 +91,18 @@ this same change; the remainder is a pending project decision.
 | 10038 | Content Security Policy Header Not Set | web | Medium | **Fixed** — CSP set via `next.config.ts` (see Baseline note on inline directives) |
 | 10020 | Missing Anti-clickjacking Header | web | Medium | **Fixed** — `X-Frame-Options: DENY` (+ `frame-ancestors 'none'` in CSP) |
 | 10044 | Big Redirect Detected (Potential Sensitive Information Leak) | web `/` | Low | **Fixed** — root redirect moved to `apps/web/src/middleware.ts` (empty 307 body instead of the 5.5 KB Next error shell) |
-| 10109 | Modern Web Application | web | Informational | **OPEN — pending project decision.** Inherent to the Next.js stack (framework fingerprinting); not fixable in app code. A baseline entry (justification + issue) is required before the gate can pass — deliberately NOT added by this change (first-scan findings are not silently baselined). |
+| 10109 | Modern Web Application | web | Informational | **Baselined (2026-12-24, project decision, Fix round 1).** Inherent to the Next.js stack (framework fingerprinting); not fixable in app code — see Baseline. |
 
-Follow-up scan findings (post-fix, still open): the CSP `script-src`/`style-src`
-`unsafe-inline` trade-off (rule 10055) is baselined below — it is a framework
-limitation, not a first-scan finding, and is the one entry this change adds.
+Follow-up scan findings (post-fix): the CSP `script-src`/`style-src`
+`unsafe-inline` trade-off (rule 10055) and the Next.js stack fingerprint
+(rule 10109) are baselined below — both are framework limitations / stack-
+inherent, not fixable in app code.
 
 ## Baseline
 
 <!-- One entry per line, format: <ruleId> # <justification> #<issue> -->
 10055 # CSP script-src/style-src must keep 'unsafe-inline': the Next.js 15 app shell injects inline hydration scripts/styles and the app router has no stable CSP nonce support yet; entry covers the unsafe-inline sub-alerts only (form-action/object-src are defined in next.config.ts) — drop when nonce/hashed CSP is feasible #tbd
+10109 # Modern Web Application (Informational) — Next.js framework fingerprint (client-side rendering markers in responses); no security impact, not fixable in app code, stack-inherent, deterministic on every scan #tbd
 
 ## Exit codes
 
