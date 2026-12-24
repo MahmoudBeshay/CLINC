@@ -132,6 +132,13 @@ describe('Invoice CRUD (Phase 3, Task 5)', () => {
     expect(denied.status).toBe(403);
     expect(denied.body.error.code).toBe('branch_forbidden');
 
+    // DOC is not an invoice-creating role: 403 from the @Roles guard.
+    const docDenied = await as(U.docA, 'post', '/api/v1/invoices', {
+      patientId: PAT,
+      items: [{ description: 'X', qty: 1, unitPrice: 100, itemType: 'OTHER' }],
+    });
+    expect(docDenied.status).toBe(403);
+
     const baBList = await as(U.baB, 'get', '/api/v1/invoices');
     expect(baBList.status).toBe(200);
     expect(baBList.body.meta.page).toBe(1);
@@ -197,6 +204,25 @@ describe('Invoice CRUD (Phase 3, Task 5)', () => {
     expect(r2.body.data.total).toBe('114.00'); // (100-0)*1.14
     expect(r2.body.data.items).toHaveLength(1);
     expect(r2.body.data.items[0].description).toBe('X-ray');
+
+    // DOC may not update invoices (route table: PATCH is SA/BA/REC only).
+    const docPatch = await as(U.docA, 'patch', `/api/v1/invoices/${inv1}`, { discount: 0 });
+    expect(docPatch.status).toBe(403);
+
+    // >2-decimal money in a patch item -> 400 validation_failed (not 500).
+    const badPrice = await as(U.recA, 'patch', `/api/v1/invoices/${inv1}`, {
+      items: [{ description: 'X', qty: 1, unitPrice: 10.123, itemType: 'OTHER' }],
+    });
+    expect(badPrice.status).toBe(400);
+    expect(badPrice.body.error.code).toBe('validation_failed');
+    expect(badPrice.body.error.message).toMatch(/amount_not_2dp/);
+
+    const badDiscount = await as(U.recA, 'patch', `/api/v1/invoices/${inv1}`, {
+      items: [{ description: 'X', qty: 1, unitPrice: 100, discount: 0.123, itemType: 'OTHER' }],
+    });
+    expect(badDiscount.status).toBe(400);
+    expect(badDiscount.body.error.code).toBe('validation_failed');
+    expect(badDiscount.body.error.message).toMatch(/amount_not_2dp/);
 
     const unknown = await as(U.recA, 'patch', '/api/v1/invoices/no-such-invoice', { discount: 0 });
     expect(unknown.status).toBe(404);

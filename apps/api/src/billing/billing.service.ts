@@ -6,7 +6,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { InvoiceStatus, Prisma, StaffRole } from '@prisma/client';
+import { InvoiceItemType, InvoiceStatus, Prisma, StaffRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { BranchScopeService, StaffPrincipal } from '../rbac/branch-scope.service';
@@ -53,8 +53,17 @@ interface InvoiceListSource {
   patient: { fullNameAr: string; mobile: string };
 }
 
+/** Replacement invoice-item row built for the update transaction. */
+interface InvoiceItemRow {
+  invoiceId: string;
+  description: string;
+  qty: number;
+  unitPrice: string;
+  discount: string;
+  itemType: InvoiceItemType;
+}
+
 /**
- * Invoice CRUD (Phase 3, Task 5). Money is ALWAYS recomputed server-side from
  * the line items through Task-4 computeTotals using the invoice's stored
  * taxRate snapshot (R5: never re-read from branch state). Invoices are
  * void-able, never hard-deleted.
@@ -273,28 +282,30 @@ export class BillingService {
       });
     }
 
-    const itemsC: ItemC[] = dto.items
-      ? dto.items.map((i) => ({
-          qty: i.qty,
-          unitPriceC: toCents(i.unitPrice),
-          discountC: toCents(i.discount ?? 0),
-        }))
-      : inv.items.map((i) => ({
-          qty: i.qty,
-          unitPriceC: decimalC(i.unitPrice),
-          discountC: decimalC(i.discount),
-        }));
-    const rows = (dto.items ?? inv.items).map((item, idx) => ({
-      invoiceId,
-      description: item.description,
-      qty: item.qty,
-      unitPrice: centsToDecimal(itemsC[idx].unitPriceC),
-      discount: centsToDecimal(itemsC[idx].discountC),
-      itemType: item.itemType,
-    }));
-
     let totals: TotalsC;
+    let rows: InvoiceItemRow[];
     try {
+      // Client-supplied toCents calls run INSIDE the try (same as create): a
+      // >2-decimal amount is a 400 validation_failed, never an uncaught 500.
+      const itemsC: ItemC[] = dto.items
+        ? dto.items.map((i) => ({
+            qty: i.qty,
+            unitPriceC: toCents(i.unitPrice),
+            discountC: toCents(i.discount ?? 0),
+          }))
+        : inv.items.map((i) => ({
+            qty: i.qty,
+            unitPriceC: decimalC(i.unitPrice),
+            discountC: decimalC(i.discount),
+          }));
+      rows = (dto.items ?? inv.items).map((item, idx) => ({
+        invoiceId,
+        description: item.description,
+        qty: item.qty,
+        unitPrice: centsToDecimal(itemsC[idx].unitPriceC),
+        discount: centsToDecimal(itemsC[idx].discountC),
+        itemType: item.itemType,
+      }));
       // The stored `discount` column is COMBINED (item + invoice-level). When the
       // patch omits `discount`, preserve the invoice-level part: stored combined
       // minus the item-level discounts of the currently stored items.
