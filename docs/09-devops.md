@@ -10,8 +10,10 @@ GitHub repo
    │  push / PR
    ▼
 GitHub Actions
-   ├─ CI (all PRs): typecheck → lint → unit → API/integration (Postgres testcontainer) → build image
-   ├─ main: + E2E (Compose) + load smoke → push image → deploy STAGING (SSH)
+   ├─ CI (all PRs): typecheck → lint (--max-warnings 0) → unit → API/integration (Postgres testcontainer) → build
+   ├─ Security gates (all PRs): npm audit (SCA) · Semgrep SAST · Trivy fs+secrets
+   ├─ main: + verify job → build images → Trivy image scan → E2E (Playwright) → DAST (ZAP baseline) → k6 load smoke
+   │        (→ staging deploy when VPS exists; auto-deploy is post-MVP)
    └─ tag v*: deploy STAGING → manual approval → deploy PROD (SSH)
    ▼
 VPS (Hetzner or Egypt/regional host at go-live)
@@ -37,10 +39,40 @@ VPS (Hetzner or Egypt/regional host at go-live)
 
 ## CI/CD pipeline (`.github/workflows/ci.yml` + `deploy.yml`)
 
-- PR: CI matrix, artifacts = test report + OpenAPI spec diff.
-- main → staging auto; `v*` tag → prod after approval.
+- PR: CI matrix (typecheck → lint → tests → build) + security-gate jobs (npm audit, Semgrep, Trivy fs);
+  artifacts = test report + OpenAPI spec diff (spec endpoint lands in Phase 2.5).
+- main → `verify` job (Phase 2.5): build images → Trivy image scan → E2E → ZAP DAST → k6 load smoke.
+  Staging auto-deploy is post-MVP (needs the VPS); `v*` tag → prod after approval once deployed.
 - Deploy step: SSH → `docker compose pull && up -d` (zero-config blue/green not needed at this scale; a brief drain is acceptable).
 - **Rollback**: redeploy previous SHA tag. Documented, one command.
+
+## Security scanning (Phase 2.5)
+
+Zero-tolerance, versioned-baseline policy. All scanner commands run through `scripts/security-gates.mjs`
+(Docker images — `semgrep`, `aquasec/trivy`, `zaproxy/zaproxy`, `ahmeto/k6`) so local (Windows) and CI
+(ubuntu) are identical. No local scanner binaries.
+
+| Gate | Tool | Where | Blocking |
+|---|---|---|---|
+| Lint warnings | ESLint `--max-warnings 0` | every PR | any warning |
+| SCA | `npm audit --audit-level=moderate` | every PR | moderate+ advisories |
+| SAST | Semgrep (`--config auto`, `--error`) | every PR | any finding |
+| Trivy fs (deps + committed secrets) | Trivy `fs --scanners vuln,secret` | every PR | MEDIUM+ (LOW/INFO reported) |
+| Trivy images | Trivy `image` on `cms-api` / `cms-web` | main (images built there) | MEDIUM+ |
+| DAST | OWASP ZAP baseline (zap-baseline.py) | main | any alert outside justified baseline |
+| Load | k6 (availability p95 < 300 ms, docs 08) | main | threshold breach |
+
+- **Baselines:** `.trivyignore`, `.semgrep-allowlist`, and `.sca-baseline` are version-controlled; every entry carries a
+  trailing `# <justification> #<issue>` comment. DAST noise is baselined in `infra/zap/README.md` the same
+  way. A new finding always fails the build — baselines shrink over time, never blanket-ignore.
+- **Secrets:** `.env` (gitignored local secrets) is excluded from secret scans; `.env.example` stays scanned
+  (placeholder hits baselined, not deleted). No PHI in scanner configs, baselines, or reports
+  (`e2e/reports/` is git-ignored).
+- **DAST users:** seeded dev staff (non-admin, no TOTP) + dev patient OTP; the OpenAPI spec at
+  `GET /api/v1/openapi.json` (ADR-0004 artifact, added in Phase 2.5) drives API scanning. Fresh tokens are
+  minted immediately before the scan (15-min access TTL vs ~15–20 min run).
+- **Agent done-gate:** local fast gates (typecheck, lint 0 warnings, full tests, Semgrep, Trivy fs) **and**
+  CI green including DAST — see AGENTS.md §I/§M.
 
 ## Infrastructure as Code
 

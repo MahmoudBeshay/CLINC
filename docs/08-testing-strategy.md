@@ -29,7 +29,11 @@ leaked PHI) before they ship. TDD where practical on domain logic (scheduling, b
   - Doctor: complete visit → prescription PDF → lab result → patient notified.
   - Billing: complete → invoice → pay → receipt PDF.
   - Chat: send/receive real-time + file upload round-trip.
-- Runs against the full Compose stack in CI (staging-like).
+- **Phasing:** the first three loops (patient, receptionist, doctor) ship in **Phase 2.5**; the billing
+  and chat loops land in **Phase 3** with those features (they can't exist before the screens they
+  drive). All five are required before MVP-complete.
+- Runs against the full Compose stack in CI (staging-like), `workers: 1` + `db:reset` before each run
+  (distinct seeded phone per loop; OTP rate limit is 5/min/phone).
 
 ### 4. Security (automated where possible)
 
@@ -46,9 +50,15 @@ leaked PHI) before they ship. TDD where practical on domain logic (scheduling, b
 
 ## CI gating (GitHub Actions)
 
-Every PR: typecheck (TS strict) → lint (ESLint) → unit → API/integration → build.
-Merge to main: + E2E + load smoke → build image → deploy staging (auto) → prod (manual approval).
+Every PR: typecheck (TS strict) → lint (ESLint `--max-warnings 0`) → unit → API/integration → build,
+**plus security gates** (Phase 2.5): npm audit (SCA) · Semgrep SAST · Trivy fs (deps + secrets).
+Merge to main: + `verify` job → build images → Trivy image scan → E2E (Playwright) → DAST (ZAP
+baseline) → k6 load smoke → build image → deploy staging (auto once VPS exists) → prod (manual
+approval).
 **Nothing reaches prod without a green pipeline** (acceptance #9).
+
+**Agent done-gate:** an agent may not claim work done until the local fast gates pass (typecheck, lint
+0 warnings, full tests, Semgrep, Trivy fs) **and** the CI run is green including DAST (AGENTS.md §I/§M).
 
 ## Test data
 

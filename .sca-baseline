@@ -1,0 +1,24 @@
+# SCA baseline: accepted npm-audit advisories (moderate+), one GHSA ID per line.
+#
+# Policy (docs/09 "Security scanning", Phase 2.5): blank lines and lines
+# starting with # are ignored. Every entry MUST end with:
+#     # <justification> #<issue>
+# An unjustified entry is a review rejection. A new (non-baselined) advisory
+# always fails `npm run audit`. Prefer real fixes over baselining; baselines
+# shrink over time — drop each entry when its follow-up lands.
+#
+# Entries below: task-2-report.md section 5.3 (Phase 2.5 ledger). Every one is
+# blocked by a MAJOR dependency bump forbidden in this phase or by an upstream
+# exact pin. Issue refs are #tbd until tracker issues are filed.
+
+GHSA-5gmw-xhrv-c9v3 # tinypool prototype pollution to RCE; fix requires vitest 3.2.7 to 5.1.2 (major, forbidden this phase) #tbd
+GHSA-85c8-ppgw-ccpr # tinypool, same vitest 3 to 5 major chain as GHSA-5gmw-xhrv-c9v3 #tbd
+GHSA-82fw-gwwq-j7x9 # @vitest/mocker path traversal; same vitest 3 to 5 major (forbidden this phase) #tbd
+GHSA-qxg6-89mg-rqv8 # @vitest/mocker mock-registration injection; same vitest 3 to 5 major (forbidden this phase) #tbd
+GHSA-mrhx-c7xc-m3w5 # zod memory exhaustion on oversized collections; fix requires zod 3 to 4 (major, forbidden this phase; API migration required) #tbd
+GHSA-3g3m-2fjr-6pw4 # glob; fix requires @nestjs/cli 11.0.24 to 12 (major, forbidden this phase) #tbd
+GHSA-qxr8-q827-836c # glob; same @nestjs/cli 11 to 12 major chain as GHSA-3g3m-2fjr-6pw4 #tbd
+GHSA-g3hv-75wg-m249 # minimatch (nested under glob); same @nestjs/cli 11 to 12 major chain #tbd
+GHSA-c859-jr93-m5j4 # minimatch (nested under glob); same @nestjs/cli 11 to 12 major chain #tbd
+GHSA-ggr8-5vv4-36mx # deepmerge-ts stack exhaustion; @prisma/config exact-pins 7.1.5 and prisma 7 to 8 is a major; await upstream unpin #tbd
+GHSA-7589-6fvf-x4pw # effect ReDoS in Schema.TemplateLiteral; @prisma/config exact-pins 3.21.0, fix is in-major (3.22+) but unfixable while the pin holds #tbd

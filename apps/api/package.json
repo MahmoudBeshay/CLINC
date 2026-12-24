@@ -13,6 +13,7 @@
     "prisma:migrate": "dotenv -e ../../.env -- prisma migrate dev",
     "prisma:deploy": "dotenv -e ../../.env -- prisma migrate deploy",
     "db:lockdown": "dotenv -e ../../.env -- node prisma/lockdown.mjs",
+    "db:reset": "dotenv -e ../../.env -- tsx prisma/reset.ts",
     "prisma:seed": "dotenv -e ../../.env -- tsx prisma/seed.ts"
   },
   "prisma": {
@@ -25,6 +26,7 @@
     "@nestjs/core": "^11.1.0",
     "@nestjs/jwt": "^11.0.0",
     "@nestjs/platform-express": "^11.1.0",
+    "@nestjs/swagger": "^11.4.8",
     "@prisma/client": "^6.8.0",
     "argon2": "^0.44.0",
     "class-transformer": "^0.5.1",
@@ -42,6 +44,7 @@
     "@swc/core": "^1.16.32",
     "@types/express": "^5.0.3",
     "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
     "@types/supertest": "^6.0.3",
     "dotenv-cli": "^11.1.0",
     "pg": "^8.16.0",

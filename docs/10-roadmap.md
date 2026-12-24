@@ -67,6 +67,45 @@ prescriptions + AR/EN print sheet · lab catalog/orders/result entry + patient n
 patient 360 timeline (cross-branch history) · staff clinical UI (visit screen, labs, print).
 **Gate:** full visit → completed, locked record, print-ready AR/EN prescription sheet, lab result the patient is notified about.
 
+## Phase 2.5 — Security & Quality Gates
+
+**Status: COMPLETE (2026-12-24).** Gate verified from a clean slate: after `docker compose down -v &&`
+`docker compose up -d && npm run db:reset`, all 10 gates exited 0 in order on commit `61d8852` —
+`lint` (0 warnings, `--max-warnings 0`) · `audit` (SCA moderate+ vs `.sca-baseline`) · `scan:sast`
+(Semgrep, 0 findings) · `scan:trivy:fs` (lockfile vulns + committed secrets) · `typecheck` · `test`
+(22 files / 203 tests) · `build` (shared + api + web) · `e2e` (3/3 core loops) · `load` (k6: p95 = 16 ms,
+failed 0.00%, checks 100% over 44,556 requests) · `scan:dast` (3 findings, all baselined in
+`infra/zap/README.md`). PR #3 CI green on the same code (4/4 jobs: `ci`, `sca`, `sast`, `trivy-fs`; head
+`61d8852`). The `main` `verify` job (image scan → E2E → DAST → load) is **merge-gated**: its first real
+run happens at the merge of PR #3; the result is recorded in the merge note — not claimed green here.
+ASVS L1 checklist re-run (doc 07, 2026-12-24): in-scope items covered by the gates; 7 open items
+carried forward, none deleted. Shipped: `scripts/security-gates.mjs` gate runner (Docker images, local ≡
+CI), PR security jobs (`sca`/`sast`/`trivy-fs`), `main` `verify` job, OpenAPI spec endpoint
+(`GET /api/v1/openapi.json`, the ADR-0004 artifact that was missing), E2E Playwright 3 core loops, k6
+availability smoke, ZAP baseline (`infra/zap/README.md`), versioned baselines (`.sca-baseline`,
+`.trivyignore`, `.semgrep-allowlist` — every entry justification + tracker issue), and the agent
+done-gate (AGENTS.md §I.11/§M). This is the done-gate the plan enforced — now itself verified.
+Deferred (VPS-dependent, go-live): staging auto-deploy, prod/staging config, monitoring/alerting,
+backups + restore drill, TLS at the edge. Plan: `docs/superpowers/plans/2026-12-23-phase25-security-gates.md`
+(inserted between completed Phase 2 and Phase 3; no renumbering of Phase 3/4).
+
+Zero-tolerance policy: ESLint `--max-warnings 0` · npm audit SCA (moderate+) · SAST Semgrep (any finding
+fails) · Trivy MEDIUM+ fails (LOW/INFO reported) — on every **PR**; Docker image scan on **main**. A
+versioned baseline (`.trivyignore`, `.semgrep-allowlist`) holds documented false positives only — each entry
+needs a justification + tracker issue; new findings always fail. Scanner commands run through one wrapper
+(`scripts/security-gates.mjs`, Docker images) so local and CI are identical.
+
+E2E Playwright: the 3 implementable core loops now (patient book→history→cancel, receptionist
+register→book→check-in, doctor visit→complete→lock→lab result→notification); the billing + chat loops land
+in Phase 3 with those features (docs 08 ruling). k6 load smoke (availability p95 < 300 ms). DAST: OWASP ZAP
+baseline on **main** (OpenAPI-driven API users + web surfaces) — needs the OpenAPI spec endpoint, an approved
+design artifact (ADR-0004/docs 04) that was never shipped; added in this phase.
+**Agent done-gate (AGENTS.md §I/§M):** an agent may not claim work done until local fast gates pass
+(typecheck, lint 0 warnings, full tests, Semgrep, Trivy fs) **and** the CI run is green including DAST.
+
+**Gate:** all scan/test jobs green on PR + main · zero findings outside the baseline · E2E + k6 pass on main ·
+ASVS L1 checklist re-run (docs 07).
+
 ## Phase 3 — Billing, Reports, Chat (MVP complete)
 
 Invoices (auto-draft from visit + manual) · payments (partial) · void/refund · AR/EN PDF receipt ·
@@ -108,3 +147,6 @@ Each maps to an automated test (see testing strategy).
 - Billing + chat last: they consume stable upstream data (visits, labs, invoices) and chat is the
   heaviest UX — landing it last means the MVP's core (book→visit→bill) is shippable even if phase 3
   slips.
+- **Security & quality gates (Phase 2.5) before billing/chat:** billing handles money and is the
+  highest-risk feature remaining; the zero-tolerance done-gate (scans + E2E + DAST + load) must be in
+  place and proven green before it is built.

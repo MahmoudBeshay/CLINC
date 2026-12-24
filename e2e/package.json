@@ -1,0 +1,13 @@
+{
+  "name": "@cms/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/pg": "^8.15.1",
+    "pg": "^8.16.3"
+  }
+}
