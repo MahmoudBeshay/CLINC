@@ -62,6 +62,17 @@ export const ErrorCode = {
   SlotTaken: 'slot_taken',
   Locked: 'locked',
   RateLimited: 'rate_limited',
+  InvoiceNotFound: 'invoice_not_found',
+  InvoiceNotOpen: 'invoice_not_open',
+  InvoicePaid: 'invoice_paid',
+  InvoiceVoid: 'invoice_void',
+  PaymentAmountInvalid: 'payment_amount_invalid',
+  PaymentExceedsBalance: 'payment_exceeds_balance',
+  IdempotencyConflict: 'idempotency_conflict',
+  RefundAmountInvalid: 'refund_amount_invalid',
+  RefundExceedsPaid: 'refund_exceeds_paid',
+  VoidRequiresReason: 'void_requires_reason',
+  InvoiceBranchRequired: 'invoice_branch_required',
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -99,3 +110,14 @@ export interface ScheduleEntryDto {
   end: string; // "HH:MM"
   breaks: Array<{ start: string; end: string }>;
 }
+
+/* Phase 3 — billing (Phase 3, Task 1) */
+
+export const INVOICE_STATUSES = ['OPEN', 'PARTIALLY_PAID', 'PAID', 'VOID'] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+
+export const INVOICE_ITEM_TYPES = ['CONSULTATION', 'LAB', 'OTHER'] as const;
+export type InvoiceItemType = (typeof INVOICE_ITEM_TYPES)[number];
+
+export const PAYMENT_METHODS = ['CASH', 'CARD', 'FAWRY_CODE', 'OTHER'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];

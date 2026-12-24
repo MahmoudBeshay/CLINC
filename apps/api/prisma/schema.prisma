@@ -27,6 +27,7 @@ model Branch {
   auditLogs        AuditLog[]
   visits           Visit[]
   labOrders        LabOrder[]
+  invoices         Invoice[]
   @@map("branch")
 }
 
@@ -91,6 +92,7 @@ model Patient {
   notifications  Notification[]
   visits         Visit[]
   clinicalNotes  ClinicalNote[]
+  invoices       Invoice[]
 
   @@index([fullNameAr])
   @@map("patient")
@@ -331,6 +333,7 @@ model Visit {
   clinicalNotes ClinicalNote[]
   labOrders    LabOrder[]
   prescription Prescription?
+  invoices     Invoice[]
 
   @@index([branchId, startedAt])
   @@map("visit")
@@ -462,6 +465,88 @@ model PrescriptionLine {
   prescription Prescription @relation(fields: [prescriptionId], references: [id])
 
   @@map("prescription_line")
+}
+
+// ---------- Billing (Phase 3; invoices void-able, never hard-deleted) ----------
+
+enum InvoiceStatus {
+  OPEN
+  PARTIALLY_PAID
+  PAID
+  VOID
+}
+
+enum InvoiceItemType {
+  CONSULTATION
+  LAB
+  OTHER
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  FAWRY_CODE
+  OTHER
+}
+
+model Invoice {
+  id         String        @id @default(uuid())
+  branchId   String
+  patientId  String
+  visitId    String?
+  status     InvoiceStatus @default(OPEN)
+  currency   String        @default("EGP")
+  taxRate    Decimal       @db.Decimal(5, 2)
+  subtotal   Decimal       @db.Decimal(12, 2)
+  discount   Decimal       @db.Decimal(12, 2) @default(0)
+  total      Decimal       @db.Decimal(12, 2)
+  voidReason String?
+  voidBy     String?
+  issuedAt   DateTime?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  branch   Branch        @relation(fields: [branchId], references: [id])
+  patient  Patient       @relation(fields: [patientId], references: [id])
+  visit    Visit?        @relation(fields: [visitId], references: [id])
+  items    InvoiceItem[]
+  payments Payment[]
+
+  @@index([branchId, status])
+  @@index([patientId])
+  @@index([visitId])
+  @@map("invoice")
+}
+
+model InvoiceItem {
+  id          String          @id @default(uuid())
+  invoiceId   String
+  description String
+  qty         Int
+  unitPrice   Decimal         @db.Decimal(10, 2)
+  discount    Decimal         @db.Decimal(10, 2) @default(0)
+  itemType    InvoiceItemType @default(OTHER)
+  createdAt   DateTime        @default(now())
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@map("invoice_item")
+}
+
+model Payment {
+  id             String        @id @default(uuid())
+  invoiceId      String
+  amount         Decimal       @db.Decimal(12, 2) // >= 0 pay, < 0 refund
+  method         PaymentMethod
+  recordedBy     String
+  reference      String?
+  idempotencyKey String?       @unique
+  createdAt      DateTime      @default(now())
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("payment")
 }
 
 // ---------- Audit (append-only; app DB role gets INSERT only) ----------
