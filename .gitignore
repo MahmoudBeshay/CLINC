@@ -31,3 +31,6 @@ e2e/reports/
 *.log
 .DS_Store
 apps/web/tsconfig.tsbuildinfo
+
+# Requirements-interview state (local-only, not for the public remote).
+.pi/
