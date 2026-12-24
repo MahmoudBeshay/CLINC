@@ -16,10 +16,20 @@ export class NotificationService {
     @Inject(SMS_SENDER) private readonly sms: SmsSender,
   ) {}
 
-  async notify(userId: string, type: string, payload: Prisma.InputJsonValue = {}): Promise<void> {
+  /**
+   * @param opts.sms defaults to true (today's behavior). `{ sms: false }` writes
+   * the in_app row only — no sms row at all (R8: staff->patient chat messages).
+   */
+  async notify(
+    userId: string,
+    type: string,
+    payload: Prisma.InputJsonValue = {},
+    opts: { sms?: boolean } = {},
+  ): Promise<void> {
     await this.prisma.notification.create({
       data: { userId, channel: 'in_app', type, payload, status: 'sent' },
     });
+    if (opts.sms === false) return;
     const smsRow = await this.prisma.notification.create({
       data: { userId, channel: 'sms', type, payload, status: 'pending' },
     });
