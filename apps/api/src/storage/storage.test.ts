@@ -31,12 +31,16 @@ describe('storage (S3 presigned provider + none fallback)', () => {
   it('presignPut: rewrites the URL host to S3_PUBLIC_ENDPOINT when set (CI storage profile)', async () => {
     // CI topology: the api talks to MinIO by service name, browsers (the
     // runner) reach the port-mapped localhost:9000 — presigned URLs must
-    // carry the browser-reachable host.
+    // carry the browser-reachable host. Dummy credentials are pinned: without
+    // them the SDK falls back to the ambient credential chain (a CI runner
+    // has none — CredentialsProviderError; a dev machine may have ~/.aws).
     const s = buildObjectStorage({
       S3_ENDPOINT: 'http://minio:9000',
       S3_REGION: 'us-east-1',
       S3_BUCKET: 'cms-files',
       S3_PUBLIC_ENDPOINT: 'http://localhost:9000',
+      S3_ACCESS_KEY: 'test-access-key',
+      S3_SECRET_KEY: 'test-secret-key',
     } as unknown as Env);
     expect(s.available).toBe(true);
     const url = await s.presignPut('chat/u/1.pdf', 'application/pdf');
@@ -49,6 +53,8 @@ describe('storage (S3 presigned provider + none fallback)', () => {
       S3_ENDPOINT: 'http://localhost:9000',
       S3_REGION: 'us-east-1',
       S3_BUCKET: 'cms-files',
+      S3_ACCESS_KEY: 'test-access-key',
+      S3_SECRET_KEY: 'test-secret-key',
     } as unknown as Env);
     const url = await s.presignGet('chat/u/1.pdf');
     expect(url.startsWith('http://localhost:9000/')).toBe(true);
