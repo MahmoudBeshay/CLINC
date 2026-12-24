@@ -79,7 +79,10 @@ sweep + PHI-in-logs tests (Phase 2) → V06 / V09 (already present).
 4. Backups + monthly restore drill (acceptance #8, V18): designed (doc 09), not implemented — no VPS/object storage yet.
 5. Supply-chain baseline hygiene: `.sca-baseline` (11) + `.trivyignore` (10) entries reference `#tbd` until
    tracker issues are filed; baselines must shrink as fixes land (V13).
-6. `main` `verify` job first real run: merge-gated — runs at the merge of PR #3; result recorded in the merge note.
+6. ~~`main` `verify` job first real run~~ **RESOLVED (2026-12-24)**: ran on main. First two runs failed at
+   DAST — case-sensitive `loaddir` folder matching (fixed PR #5) and the report write needing uid-1000
+   write access to the mounted dir (fixed PR #6); both documented in `infra/zap/README.md`.
+   Run 51533560606 (`main` @ `6bd2990`) GREEN: DAST 3 findings all baselined, k6 p(95)=12.71 ms.
 7. SMS gateway + object storage: dev `none` provider / no local MinIO; T12/T13 mitigations partial until Phase 3.
 
 ## Out of scope (MVP)

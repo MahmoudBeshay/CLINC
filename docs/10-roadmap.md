@@ -76,10 +76,15 @@ patient 360 timeline (cross-branch history) · staff clinical UI (visit screen, 
 (22 files / 203 tests) · `build` (shared + api + web) · `e2e` (3/3 core loops) · `load` (k6: p95 = 16 ms,
 failed 0.00%, checks 100% over 44,556 requests) · `scan:dast` (3 findings, all baselined in
 `infra/zap/README.md`). PR #3 CI green on the same code (4/4 jobs: `ci`, `sca`, `sast`, `trivy-fs`; head
-`61d8852`). The `main` `verify` job (image scan → E2E → DAST → load) is **merge-gated**: its first real
-run happens at the merge of PR #3; the result is recorded in the merge note — not claimed green here.
-ASVS L1 checklist re-run (doc 07, 2026-12-24): in-scope items covered by the gates; 7 open items
-carried forward, none deleted. Shipped: `scripts/security-gates.mjs` gate runner (Docker images, local ≡
+`61d8852`). The `main` `verify` job (image scan → E2E → DAST → load) **ran on main and is GREEN**
+(run 51533560606, `main` @ `6bd2990`, 2026-12-24): Trivy image scan (baselines effective remotely),
+E2E 3/3, DAST — scripts loaded under the lowercase `httpsender` folder (the first two main runs
+failed on case-sensitive `loaddir` matching, fixed in PR #5, and on the report write needing
+uid-1000 write access to the mounted dir, fixed in PR #6 — both documented in
+`infra/zap/README.md`) with 3 findings all baselined — and k6 load smoke p(95)=12.71 ms (<300 ms),
+checks 128,500/128,500 (100%). ASVS L1 checklist re-run (doc 07, 2026-12-24): in-scope items covered by
+the gates; 7 open items tracked, of which 1 — the first `verify` run on main — was resolved the same day
+by the green run above; none deleted. Shipped: `scripts/security-gates.mjs` gate runner (Docker images, local ≡
 CI), PR security jobs (`sca`/`sast`/`trivy-fs`), `main` `verify` job, OpenAPI spec endpoint
 (`GET /api/v1/openapi.json`, the ADR-0004 artifact that was missing), E2E Playwright 3 core loops, k6
 availability smoke, ZAP baseline (`infra/zap/README.md`), versioned baselines (`.sca-baseline`,
