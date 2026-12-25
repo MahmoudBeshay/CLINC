@@ -10,6 +10,7 @@ import { ClinicalNoteType, Prisma, StaffRole, VisitStatus, AppointmentStatus } f
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { BranchScopeService, StaffPrincipal } from '../rbac/branch-scope.service';
+import { BillingService } from '../billing/billing.service';
 import {
   AddCorrectionDto,
   AddDiagnosisDto,
@@ -37,6 +38,7 @@ export class VisitsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly scope: BranchScopeService,
+    private readonly billing: BillingService,
   ) {}
 
   /**
@@ -484,6 +486,9 @@ export class VisitsService {
           data: { status: AppointmentStatus.COMPLETED },
         });
       }
+      // R5: auto-draft the invoice in the same transaction (no-op if the
+      // visit already has an invoice — e.g. a manual one was created first).
+      await this.billing.createAutoDraftForVisit(tx, visit);
     });
     await this.audit.append({
       action: 'visit.completed',

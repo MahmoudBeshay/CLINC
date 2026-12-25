@@ -184,3 +184,40 @@ export class UpdatePatientDto {
   @IsBoolean()
   active?: boolean; // false deactivates (hides from search, preserves data)
 }
+
+// ---------- Patient portal (Phase 3, Task 11) ----------
+
+/** GET /me/timeline lab row: valueText = valueNumeric != null ? String(valueNumeric) : valueText ?? ''. */
+export interface PatientPortalLabResult {
+  nameAr: string;
+  unit: string | null;
+  valueText: string;
+  enteredAt: Date;
+  source: string;
+}
+
+/** GET /me/timeline prescription line (patient-facing projection of prescription_line). */
+export interface PatientPortalRxLine {
+  medication: string;
+  dose: string;
+  route: string;
+  frequency: string;
+  duration: string;
+  notes: string | null;
+}
+
+/** One visit row of GET /me/timeline — the caller's own visit only. */
+export interface PatientPortalVisit {
+  visitId: string;
+  startedAt: Date;
+  completedAt: Date | null;
+  status: string;
+  diagnoses: { text: string; icd10Code: string | null; isPrimary: boolean }[];
+  prescription: { notes: string | null; lines: PatientPortalRxLine[] } | null;
+  labResults: PatientPortalLabResult[];
+}
+
+/** GET /me/timeline payload: own visits, startedAt desc, cap 50. */
+export interface PatientPortalTimeline {
+  visits: PatientPortalVisit[];
+}

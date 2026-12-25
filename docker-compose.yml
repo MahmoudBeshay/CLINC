@@ -15,8 +15,22 @@ services:
       timeout: 3s
       retries: 10
 
-  # MinIO (S3 dev object store) is added when chat/file storage lands (Phase 3).
-  # Not pulled in this environment's registry; S3_* env vars stay configured-but-unused.
+  # Object storage (ADR-0008) — MinIO built from source: the public Docker
+  # Hub image was retired upstream (see infra/minio/Dockerfile header).
+  # Profile `storage` keeps the default stack light; CI enables it for the
+  # chat-upload E2E.
+  minio:
+    build:
+      context: infra/minio
+    image: cms-minio:local
+    profiles: ['storage']
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - '9000:9000'
+    volumes:
+      - miniodata:/data
 
   api:
     build:
@@ -41,6 +55,8 @@ services:
       args:
         # Baked in at build time: where the *browser* reaches the API.
         NEXT_PUBLIC_API_URL: http://localhost:3001/api/v1
+        # Baked in at build time: where the *browser* reaches the chat WS gateway.
+        NEXT_PUBLIC_WS_URL: ws://localhost:3001/api/v1/ws
     ports:
       - '3000:3000'
     depends_on:
@@ -49,3 +65,4 @@ services:
 
 volumes:
   pgdata:
+  miniodata:

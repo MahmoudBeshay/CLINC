@@ -12,9 +12,13 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { PatientsModule } from './patients/patients.module';
 import { AppointmentsModule } from './appointments/appointments.module';
 import { VisitsModule } from './visits/visits.module';
+import { BillingModule } from './billing/billing.module';
+import { ReportsModule } from './reports/reports.module';
 import { JobsModule } from './jobs/jobs.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { LabsModule } from './labs/labs.module';
+import { ChatModule } from './chat/chat.module';
+import { StorageModule } from './storage/storage.module';
 
 @Module({
   imports: [
@@ -33,9 +37,13 @@ import { LabsModule } from './labs/labs.module';
     PatientsModule,
     AppointmentsModule,
     VisitsModule,
+    BillingModule,
+    ReportsModule,
     JobsModule,
     CatalogModule,
     LabsModule,
+    ChatModule,
+    StorageModule,
   ],
 })
 export class AppModule {}

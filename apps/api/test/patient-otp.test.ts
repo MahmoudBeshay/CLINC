@@ -15,12 +15,16 @@ import { NoneSmsSender } from '../src/notifications/sms.sender';
 const OTP_PHONE = '+201300000020';
 const RATE_PHONE = '+201300000022';
 const STAFF_PHONE = '+201300000021';
+const LINK_BRANCH = 'otp-link-br';
+const LINK_STAFF_PHONE = '+201300000025';
+const LINK_PATIENT_PHONE = '+201300000030';
 const STAFF_PASSWORD = 'Otp-Test-Password-1!';
 
 describe('patient OTP auth', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let patientAccess: string;
+  let linkStaffToken: string;
 
   beforeAll(async () => {
     ({ app, prisma } = await createTestApp());
@@ -34,6 +38,23 @@ describe('patient OTP auth', () => {
         role: StaffRole.RECEPTIONIST,
       },
     });
+    // REC + branch for the staff-registration path (P2002 regression test).
+    await prisma.branch.create({ data: { id: LINK_BRANCH, name: 'OTP Link' } });
+    await prisma.user.create({
+      data: {
+        id: 'otp-link-rec',
+        fullName: 'OTP Link REC',
+        phone: LINK_STAFF_PHONE,
+        passwordHash: await argon2.hash(STAFF_PASSWORD),
+        role: StaffRole.RECEPTIONIST,
+      },
+    });
+    await prisma.staffAssignment.create({ data: { userId: 'otp-link-rec', branchId: LINK_BRANCH } });
+    const login = await Request(app.getHttpServer())
+      .post('/api/v1/auth/staff/login')
+      .send({ phone: LINK_STAFF_PHONE, password: STAFF_PASSWORD });
+    expect(login.status).toBe(201);
+    linkStaffToken = login.body.accessToken as string;
   });
 
   afterAll(async () => {
@@ -85,6 +106,36 @@ describe('patient OTP auth', () => {
     const res = await verifyOtp(STAFF_PHONE, await latestCode());
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('not_a_patient');
+  });
+
+  it('staff-registered patient: OTP verify links the existing patient row (P2002 regression — no duplicate row, no 500)', async () => {
+    // POST /patients creates a patient row with userId null (the portal
+    // account is created lazily on first OTP login, docs/03-workflows.md W2).
+    const created = await Request(app.getHttpServer())
+      .post('/api/v1/patients')
+      .set('Authorization', `Bearer ${linkStaffToken}`)
+      .send({ fullNameAr: 'مريض مسجل من الاستقبال', mobile: LINK_PATIENT_PHONE });
+    expect(created.status).toBe(201);
+    const patientId = created.body.data.patient.id as string;
+    expect(await prisma.patient.count({ where: { mobile: LINK_PATIENT_PHONE } })).toBe(1);
+
+    NoneSmsSender.outbox.length = 0;
+    const req = await requestOtp(LINK_PATIENT_PHONE);
+    expect(req.status).toBe(200);
+    const ver = await verifyOtp(LINK_PATIENT_PHONE, await latestCode());
+    // The old resolveIdentity created a SECOND patient row for the
+    // already-registered mobile -> P2002 unique violation -> HTTP 500.
+    expect(ver.status).toBe(201);
+    expect(ver.body.data.access).toBeTruthy();
+
+    // Exactly ONE patient row, and the portal user is linked to it.
+    const rows = await prisma.patient.findMany({ where: { mobile: LINK_PATIENT_PHONE } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(patientId);
+    expect(rows[0].userId).toBeTruthy();
+    const user = await prisma.user.findUnique({ where: { id: rows[0].userId! } });
+    expect(user?.phone).toBe(LINK_PATIENT_PHONE);
+    expect(user?.isPatientAccount).toBe(true);
   });
 
   it('6th OTP request within a minute is rate limited (5/min)', async () => {

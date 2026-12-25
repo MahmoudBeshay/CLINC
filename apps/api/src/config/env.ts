@@ -19,6 +19,10 @@ export const envSchema = z.object({
 
   // Object storage (used from Phase 1 chat/files; configured now so prod parity holds)
   S3_ENDPOINT: z.string().optional(),
+  // Optional browser-reachable host for presigned URLs (defaults to S3_ENDPOINT
+  // when unset). CI: api talks to http://minio:9000, browsers reach
+  // http://localhost:9000 — see .github/workflows/ci.yml verify job.
+  S3_PUBLIC_ENDPOINT: z.string().optional(),
   S3_REGION: z.string().default('auto'),
   S3_ACCESS_KEY: z.string().optional(),
   S3_SECRET_KEY: z.string().optional(),

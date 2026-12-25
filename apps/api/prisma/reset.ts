@@ -21,7 +21,7 @@
 import { Client } from 'pg';
 import { seed } from './seed';
 
-// All 21 tables in the schema (children first; TRUNCATE ... CASCADE makes the
+// All 27 tables in the schema (children first; TRUNCATE ... CASCADE makes the
 // order safe regardless).
 const ALL_TABLES = [
   'prescription_line',
@@ -40,6 +40,14 @@ const ALL_TABLES = [
   'refresh_token',
   'otp_code',
   'job',
+  // Phase 3 (billing + chat) — children first: chat_file -> chat_message ->
+  // chat_thread; invoice_item/payment -> invoice.
+  'chat_file',
+  'chat_message',
+  'chat_thread',
+  'invoice_item',
+  'payment',
+  'invoice',
   'doctor',
   'patient',
   'lab_test',

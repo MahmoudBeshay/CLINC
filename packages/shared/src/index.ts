@@ -62,6 +62,25 @@ export const ErrorCode = {
   SlotTaken: 'slot_taken',
   Locked: 'locked',
   RateLimited: 'rate_limited',
+  InvoiceNotFound: 'invoice_not_found',
+  InvoiceNotOpen: 'invoice_not_open',
+  InvoicePaid: 'invoice_paid',
+  InvoiceVoid: 'invoice_void',
+  PaymentAmountInvalid: 'payment_amount_invalid',
+  PaymentExceedsBalance: 'payment_exceeds_balance',
+  IdempotencyConflict: 'idempotency_conflict',
+  RefundAmountInvalid: 'refund_amount_invalid',
+  RefundExceedsPaid: 'refund_exceeds_paid',
+  VoidRequiresReason: 'void_requires_reason',
+  InvoiceBranchRequired: 'invoice_branch_required',
+  ThreadNotFound: 'thread_not_found',
+  ChatMessageEmpty: 'chat_message_empty',
+  UploadTypeNotAllowed: 'upload_type_not_allowed',
+  UploadTooLarge: 'upload_too_large',
+  StorageUnavailable: 'storage_unavailable',
+  // Reports (Phase 3, Task 7)
+  ReportRequiresRange: 'report_requires_range',
+  DateRangeInvalid: 'date_range_invalid',
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -99,3 +118,29 @@ export interface ScheduleEntryDto {
   end: string; // "HH:MM"
   breaks: Array<{ start: string; end: string }>;
 }
+
+/* Phase 3 — billing (Phase 3, Task 1) */
+
+export const INVOICE_STATUSES = ['OPEN', 'PARTIALLY_PAID', 'PAID', 'VOID'] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+
+export const INVOICE_ITEM_TYPES = ['CONSULTATION', 'LAB', 'OTHER'] as const;
+export type InvoiceItemType = (typeof INVOICE_ITEM_TYPES)[number];
+
+export const PAYMENT_METHODS = ['CASH', 'CARD', 'FAWRY_CODE', 'OTHER'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+/* Phase 3 — chat (Phase 3, Task 2) */
+
+export const CHAT_SENDER_TYPES = ['PATIENT', 'STAFF'] as const;
+export type ChatSenderType = (typeof CHAT_SENDER_TYPES)[number];
+
+export const UPLOAD_CONTENT_TYPES = [
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+] as const;
+export type UploadContentType = (typeof UPLOAD_CONTENT_TYPES)[number];
+
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;

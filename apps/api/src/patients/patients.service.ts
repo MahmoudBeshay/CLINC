@@ -9,6 +9,8 @@ import { AuditService } from '../audit/audit.service';
 import { BranchScopeService, StaffPrincipal } from '../rbac/branch-scope.service';
 import {
   CreatePatientDto,
+  PatientPortalTimeline,
+  PatientPortalVisit,
   TimelineDiagnosisDto,
   TimelineDto,
   TimelineEntry,
@@ -276,6 +278,26 @@ export class PatientsService {
     };
   }
 
+  /**
+   * Patient portal timeline (Phase 3, Task 11): GET /me/timeline. The
+   * caller's own visits (resolved via patient.userId — a portal user without
+   * a patient row simply sees an empty timeline), newest first, cap 50.
+   * Own-data read: no audit row.
+   */
+  async patientTimeline(patientUserId: string): Promise<PatientPortalTimeline> {
+    const visits = await this.prisma.visit.findMany({
+      where: { patient: { userId: patientUserId } },
+      include: {
+        diagnoses: { orderBy: { createdAt: 'asc' } },
+        prescription: { include: { lines: { orderBy: { createdAt: 'asc' } } } },
+        labOrders: { include: { labTest: { select: { nameAr: true, unit: true } }, result: true } },
+      },
+      orderBy: { startedAt: 'desc' },
+      take: 50,
+    });
+    return { visits: visits.map(toPatientPortalVisit) };
+  }
+
   // ---------- internals ----------
 
   private async findDuplicates(dto: CreatePatientDto) {
@@ -364,6 +386,71 @@ function toTimelineRxLine(l: {
   notes: string | null;
 }): TimelineRxLineDto {
   return { medication: l.medication, dose: l.dose, route: l.route, frequency: l.frequency, duration: l.duration, notes: l.notes ?? null };
+}
+
+/** Task-11 portal visit row: patient-facing fields only, ordered children. */
+function toPatientPortalVisit(v: {
+  id: string;
+  startedAt: Date;
+  completedAt: Date | null;
+  status: string;
+  diagnoses: { text: string; icd10Code: string | null; isPrimary: boolean }[];
+  prescription: {
+    notes: string | null;
+    lines: {
+      medication: string;
+      dose: string;
+      route: string;
+      frequency: string;
+      duration: string;
+      notes: string | null;
+    }[];
+  } | null;
+  labOrders: {
+    labTest: { nameAr: string; unit: string | null };
+    result: {
+      valueNumeric: Prisma.Decimal | null;
+      valueText: string | null;
+      enteredAt: Date;
+      source: string;
+    } | null;
+  }[];
+}): PatientPortalVisit {
+  return {
+    visitId: v.id,
+    startedAt: v.startedAt,
+    completedAt: v.completedAt,
+    status: v.status,
+    diagnoses: v.diagnoses.map((d) => ({ text: d.text, icd10Code: d.icd10Code, isPrimary: d.isPrimary })),
+    prescription: v.prescription
+      ? {
+          notes: v.prescription.notes,
+          lines: v.prescription.lines.map((l) => ({
+            medication: l.medication,
+            dose: l.dose,
+            route: l.route,
+            frequency: l.frequency,
+            duration: l.duration,
+            notes: l.notes ?? null,
+          })),
+        }
+      : null,
+    labResults: v.labOrders.flatMap((o) =>
+      o.result === null
+        ? []
+        : [
+            {
+              nameAr: o.labTest.nameAr,
+              unit: o.labTest.unit,
+              // Task-11 rule: the numeric value wins; the text column is the fallback.
+              valueText:
+                o.result.valueNumeric !== null ? o.result.valueNumeric.toString() : (o.result.valueText ?? ''),
+              enteredAt: o.result.enteredAt,
+              source: o.result.source,
+            },
+          ],
+    ),
+  };
 }
 
 /** visit.vitals JSON -> TimelineVitals (canonical stored keys only). */

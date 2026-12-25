@@ -18,6 +18,9 @@ export default function PatientLayout({ children }: { children: React.ReactNode 
           <button onClick={() => setLocale(locale === 'ar' ? 'en' : 'ar')}>{t('language')}</button>
         </nav>
       </header>
+      <nav style={{ display: 'flex', gap: 12, marginBottom: 24, alignItems: 'center' }}>
+        <Link href="/patient/chat">{t('chat')}</Link>
+      </nav>
       {children}
     </div>
   );
