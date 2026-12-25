@@ -1,4 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "cd .. && npm run build -w @cms/shared && cd apps/web && next build"
+  "buildCommand": "cd \"${VERCEL_GIT_WORKING_DIR:-$(git rev-parse --show-toplevel)}\" && npm run build -w @cms/shared && (cd apps/web && npx next build)"
 }
